@@ -1,0 +1,14 @@
+{
+  "name": "hongbao",
+  "version": "0.1.0",
+  "private": true,
+  "description": "微信红包封面批量制作与上架 Demo",
+  "type": "module",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  }
+}
