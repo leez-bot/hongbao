@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>红包封面工坊</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand"><span class="logo">封</span> 红包封面工坊</div>
+      <nav>
+        <button type="button" data-tab="studio" class="active">制作工作台</button>
+        <button type="button" data-tab="shop">模拟店铺 <span id="shop-count">0</span></button>
+      </nav>
+    </header>
+
+    <div class="notice" id="notice"></div>
+
+    <main>
+      <section id="studio" class="studio">
+        <form id="create-form" class="panel">
+          <h2>批量生成封面</h2>
+          <label for="themes">主题（每行一个）</label>
+          <textarea id="themes" rows="5" required>橘子汽水云
+春日花信
+新年好梦</textarea>
+          <div class="field-label">风格</div>
+          <div id="styles" class="styles"></div>
+          <button type="submit" class="primary" id="generate">生成封面</button>
+          <ol class="steps">
+            <li>生成原图</li>
+            <li>确认原图并预览红包效果</li>
+            <li>导出上传用 JPEG</li>
+            <li>模拟上架</li>
+          </ol>
+        </form>
+
+        <div>
+          <div class="section-head">
+            <h2>封面列表</h2>
+            <button type="button" id="batch-list" hidden>一键完成并上架全部</button>
+          </div>
+          <div id="covers" class="grid"></div>
+        </div>
+      </section>
+
+      <section id="shop" hidden>
+        <div class="section-head">
+          <h2>模拟店铺</h2>
+          <span class="muted">这里的商品只保存在本地，没有发布到任何平台。</span>
+        </div>
+        <div id="listings" class="grid shop-grid"></div>
+      </section>
+    </main>
+
+    <dialog id="detail"></dialog>
+    <div id="toast" role="status" popover="manual"></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
