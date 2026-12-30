@@ -3,7 +3,8 @@
 批量制作微信红包封面并上架的小 Demo。生图走可替换的外部 AI 接口；上架仍是本地模拟。
 
 ```
-输入主题 + 选择风格 + 可选参考图 → 调用外部 AI 生成原图 → 确认原图 → 红包效果预览 → 导出 JPEG → 模拟上架 → 模拟店铺
+输入主题 + 选择风格 + 可选参考图 → 调用外部 AI 生成原图 ┐
+                         导入成品图 → 裁剪到封面比例 ┴→ 确认原图 → 红包效果预览 → 导出 JPEG → 模拟上架 → 模拟店铺
 ```
 
 主题会写进生图提示词，用来约束画面内容。没有配置真实生图时，界面会明确提示，不会用模拟图冒充正式作品。
@@ -14,7 +15,7 @@
 
 ```bash
 cp .env.example .env
-# 编辑 .env，填入外部 AI 的地址、模型名和密钥
+# 编辑 .env，填入业务空间 ID 和密钥；只用“导入成品图”可以先不填
 npm start
 ```
 
@@ -22,51 +23,86 @@ npm start
 
 开发时可以用 `npm run dev`，修改服务端代码后会自动重启。改完 `.env` 后需要重新启动。
 
-## 怎么接外部 AI
+## 接入千问（默认配置）
 
-本项目默认调用 **OpenAI 兼容的图片 HTTP 接口**，不绑定某一家厂商。你只要准备三样东西：
+`.env.example` 已按阿里云百炼的千问 `qwen-image-2.1-turbo`（北京地域）填好，只差业务空间 ID 和密钥：
 
-1. **接口地址** `IMAGE_API_BASE`：该服务的 API 根路径。官方 OpenAI 一般是 `https://api.openai.com/v1`。如果用兼容网关或其它厂商，改成他们文档里的根地址。
-2. **模型名** `IMAGE_MODEL`：该服务实际提供的生图模型 ID。不同服务命名不同，以该服务文档为准。
-3. **密钥** `IMAGE_API_KEY`：在该服务的控制台申请。密钥只放在本机 `.env` 或运行环境的环境变量里，不要写进代码，也不要提交到仓库。
+1. 用阿里云主账号打开[百炼](https://www.aliyun.com/product/bailian)，同意协议即开通。提示未实名时，先完成实名认证。
+2. 在控制台选择**华北 2（北京）**地域，打开 API Key 页面，创建并立即保存密钥。新密钥只完整显示一次，各地域的密钥不通用。见[官方说明](https://help.aliyun.com/zh/model-studio/get-api-key)。
+3. 点击控制台右上角的图标，复制业务空间 ID。密钥要属于同一个业务空间。见[官方说明](https://help.aliyun.com/zh/model-studio/obtain-the-app-id-and-workspace-id)。
+4. 在 `.env` 里改这两行，再重启服务：
 
-申请步骤因服务而异，通常是：注册该服务账号 → 开通图片生成能力 → 在控制台创建 API Key → 复制接口地址和可用模型名。费用、额度、可用地区和模型列表都以该服务当前文档和控制台为准，这里不转述价格或未核实的接口细节。
+```bash
+# 把 {WorkspaceId} 连同大括号一起换成业务空间 ID
+IMAGE_API_BASE=https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+IMAGE_API_KEY=你的密钥
+```
 
-把 `.env.example` 复制为 `.env` 后，至少填写：
+其余几项保持 `.env.example` 的默认值即可：
 
 ```bash
 IMAGE_PROVIDER=openai
-IMAGE_API_BASE=https://api.openai.com/v1
-IMAGE_API_KEY=你的密钥
-IMAGE_MODEL=该服务文档中的模型名
+IMAGE_MODEL=qwen-image-2.1-turbo
+IMAGE_SIZE=960x1280
+IMAGE_REFERENCE=json
 ```
 
-如果服务不是 OpenAI 官方，只改 `IMAGE_API_BASE`、`IMAGE_MODEL`，以及文档要求的其它可选字段。`IMAGE_PROVIDER=http` 与 `openai` 相同，都走这套兼容接口。
+密钥只放在本机 `.env` 或环境变量里，不要写进代码，也不要提交到仓库。价格和免费额度以[百炼价格页](https://help.aliyun.com/zh/model-studio/model-pricing)为准。
 
-没有 `IMAGE_API_KEY` 或 `IMAGE_MODEL` 时，服务仍可启动，但生成会失败，页面顶部会提示还没接上真实生图。
+业务空间 ID、密钥或模型名没填时，服务仍可启动，也能导入成品图，但不能生成，页面顶部会提示缺哪一项。
+
+### 换成其它服务
+
+只有**不带参考图**的生成，才可能只改 `IMAGE_API_BASE`、`IMAGE_API_KEY`、`IMAGE_MODEL` 就换服务，而且对方要兼容 OpenAI 的 `/images/generations`，`IMAGE_SIZE` 也要按对方文档调整。
+
+**带参考图时，各家格式不同**，还要选对 `IMAGE_REFERENCE`：
+
+| 服务 | `IMAGE_REFERENCE` | 说明 |
+| --- | --- | --- |
+| 阿里云百炼千问 | `json` | 见[接口文档](https://help.aliyun.com/zh/model-studio/qwen-image-generation-and-editing-api-reference) |
+| OpenAI | `edits` | 以 multipart 上传到 `/images/edits` |
+| 火山 Seedream | `json` | 按[接口文档](https://docs.volcengine.com/docs/ark/image-generation-api?lang=zh)格式相同，未实测。默认会加“AI 生成”水印 |
+| xAI Grok | `off` | 参考图格式[不同](https://docs.grok.com/developers/model-capabilities/images/editing)，目前没有适配 |
+| 阿里云百炼万相 | 不支持 | 接口格式不同，文字出图也要另写适配 |
 
 ### 环境变量
 
 | 变量 | 作用 |
 | --- | --- |
 | `IMAGE_PROVIDER` | `openai` 或 `http` 为真实生图；`mock` 仅本地调试，主题不影响画面 |
-| `IMAGE_API_BASE` | 图片接口根地址，默认 `https://api.openai.com/v1` |
+| `IMAGE_API_BASE` | 图片接口根地址，不填时为 `https://api.openai.com/v1` |
 | `IMAGE_API_KEY` | 外部 AI 密钥 |
 | `IMAGE_MODEL` | 生图模型名 |
 | `IMAGE_SIZE` | 可选。发给接口的尺寸，例如某些模型支持的竖图尺寸。留空则不发送，由该服务默认 |
 | `IMAGE_QUALITY` | 可选。质量参数，取值以该服务文档为准 |
 | `IMAGE_RESPONSE_FORMAT` | 可选。若该服务要求 `b64_json` 或 `url` 再填写。本项目两种返回都能识别 |
 | `IMAGE_GENERATE_PATH` | 文生图路径，默认 `/images/generations` |
-| `IMAGE_EDIT_PATH` | 带参考图时的路径，默认 `/images/edits` |
-| `IMAGE_EDIT_IMAGE_FIELD` | 编辑接口里图片字段名，默认 `image`。若文档要求 `image[]` 再改 |
-| `IMAGE_REFERENCE` | `edits`（默认）会在有参考图时调用编辑接口；`off` 则不传参考图 |
+| `IMAGE_REFERENCE` | 参考图怎么传：`json` 放进文生图的 JSON 请求；`edits` 以文件上传到编辑接口；`off` 不传。不填时为 `edits`，`.env.example` 里是 `json` |
+| `IMAGE_EDIT_PATH` | 仅 `edits` 使用。编辑接口路径，默认 `/images/edits` |
+| `IMAGE_EDIT_IMAGE_FIELD` | 仅 `edits` 使用。图片字段名，默认 `image`。若文档要求 `image[]` 再改 |
 | `IMAGE_TIMEOUT_MS` | 等待生图的超时毫秒数，默认 `120000` |
 | `PORT` / `HOST` | 本地服务端口和监听地址 |
 | `MARKET_PROVIDER` | 上架渠道，目前只支持 `mock` |
 
 无参考图时，服务会向 `{IMAGE_API_BASE}{IMAGE_GENERATE_PATH}` 发送 JSON，字段包括 `model`、`prompt`、`n`，以及你填写了的 `size`、`quality`、`response_format`。请求头使用 `Authorization: Bearer <IMAGE_API_KEY>`。
 
-有参考图且 `IMAGE_REFERENCE=edits` 时，改为向 `{IMAGE_API_BASE}{IMAGE_EDIT_PATH}` 发送 `multipart/form-data`，附上参考图文件和同样的提示词。是否支持编辑接口、字段名和尺寸限制，都以该服务文档为准。若接口返回错误，页面会显示失败原因，不会改用模拟图顶替。
+有参考图时：
+
+- `IMAGE_REFERENCE=json`：仍发到同一个地址，JSON 里多一个 `image` 字段，内容是 `data:图片类型;base64,...`。
+- `IMAGE_REFERENCE=edits`：改为向 `{IMAGE_API_BASE}{IMAGE_EDIT_PATH}` 发送 `multipart/form-data`，附上参考图文件和同样的提示词。
+
+若接口返回错误，页面会显示失败原因，不会改用模拟图顶替。
+
+## 导入成品图
+
+在 Cursor、Grok 或其它工具里出好的图，可以直接做成封面，不需要配置生图密钥：
+
+1. 把图片保存到电脑。Cursor 的 agent 出图后，默认存在当前项目的 `assets/` 文件夹；网页或聊天工具里的图，下载原图即可。
+2. 在工作台右上角点“导入成品图”，选择 PNG、JPEG、WebP 或 GIF，不超过 30 MB。GIF 只取一帧静态画面。
+3. 比例和封面不同时，窗口里会框出保留的画面，框外变暗的部分会被裁掉，并标出裁掉多少。拖动方框或滑块可以调整位置。图片只按比例缩放，不会拉伸变形。
+4. 填好名称，点“按框内画面导入”。之后和生成的封面一样，依次确认、预览、导出。
+
+应用只保存裁好的 957×1278 画面，不保存原文件。想重新裁剪，再导入一次即可。出图时直接要求 3:4 竖图，能少裁一些。
 
 ## 参考图怎么用
 
@@ -90,7 +126,7 @@ IMAGE_MODEL=该服务文档中的模型名
 
 | 环节 | 当前实现 | 以后接入真实服务 |
 | --- | --- | --- |
-| 图片生成 | 默认调用外部 OpenAI 兼容图片接口；未配置时明确提示未接通 | 更换 `IMAGE_API_BASE` / `IMAGE_MODEL` 即可换服务 |
+| 图片生成 | 已支持真实接口，默认配置为千问；未配置时明确提示未接通 | 填好 `.env` 即可使用。换服务见“换成其它服务”，参考图格式要一并核对 |
 | 上架 | `server/providers/market.js` 只在本地生成模拟商品编号 | 接入目标平台允许的上架方式；微信红包封面需在[微信红包封面开放平台](https://cover.weixin.qq.com/)提交审核 |
 | 数据存储 | `data/` 下的本地 JSON 和图片文件 | 换成数据库和对象存储 |
 | 红包预览 | `web/cover.js` 中的近似示意界面 | 实际展示位置以微信平台为准 |
@@ -100,7 +136,7 @@ IMAGE_MODEL=该服务文档中的模型名
 ```
 server/
   index.js                 HTTP 服务与接口
-  pipeline.js              封面流程：生成 → 确认 → 导出 → 上架
+  pipeline.js              封面流程：生成或导入 → 确认 → 导出 → 上架
   styles.js                风格目录与生图提示词
   jpeg.js                  导出文件的格式、尺寸、大小校验
   image-bytes.js           识别上传图和生成图的格式
@@ -111,8 +147,18 @@ server/
   providers/market.js      模拟上架
 web/
   app.js                   页面交互
-  cover.js                 JPEG 导出与红包预览
+  cover.js                 裁剪、JPEG 导出与红包预览
+test/                      生图请求格式测试，运行 npm test
 ```
+
+## 售卖前要留意的规则
+
+以下是对官方条款的摘录，不是法律意见，以条款最新版本为准。
+
+- **商用**：[百炼服务协议](https://terms.alicdn.com/legal-agreement/terms/common_platform_service/20230728213935489/20230728213935489.html)里没有看到禁止把 API 生成的图用于商业用途的条款。第 7.5～7.7 条要求你自行判断权利归属、评估侵权风险，并说明别人可能得到相似的图。
+- **不要用体验页的图**：在百炼控制台“体验”里生成的图[不得商用，也不得提供给第三方](https://terms.alicdn.com/legal-agreement/terms/common_platform_service/20260716114753386/20260716114753386.html)。
+- **标识**：[《人工智能生成合成内容标识办法》](https://www.cac.gov.cn/2025-03/14/c_1743654684782215.htm)第十条要求，用户在网上发布 AI 生成内容时主动声明，并使用平台提供的标识功能。千问接口默认不加可见水印。
+- **元数据**：本应用裁剪和导出时会重新编码图片，原文件里的元数据（可能包含 AI 来源标识）不会保留，发布时请自行声明。
 
 ## 参考
 

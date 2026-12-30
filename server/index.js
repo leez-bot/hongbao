@@ -37,6 +37,15 @@ async function readBody(req, limit) {
   return Buffer.concat(chunks);
 }
 
+function headerText(req, name) {
+  const raw = String(req.headers[name] || '');
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 async function readJson(req) {
   try {
     const body = JSON.parse((await readBody(req, 64_000)).toString() || '{}');
@@ -87,16 +96,13 @@ async function route(req, res) {
   if (method === 'POST' && path === '/api/covers') {
     return send(res, 201, await pipeline.generate(await readJson(req)));
   }
+  if (method === 'POST' && path === '/api/covers/import') {
+    const data = await readBody(req, SPEC.maxImportBytes);
+    return send(res, 201, pipeline.importCover({ name: headerText(req, 'x-cover-name'), data }));
+  }
   if (method === 'POST' && path === '/api/references') {
     const data = await readBody(req, SPEC.maxReferenceBytes);
-    const rawName = req.headers['x-filename'];
-    let name = 'reference';
-    try {
-      name = decodeURIComponent(String(rawName || 'reference'));
-    } catch {
-      name = String(rawName || 'reference');
-    }
-    return send(res, 201, pipeline.addReference({ name, data }));
+    return send(res, 201, pipeline.addReference({ name: headerText(req, 'x-filename'), data }));
   }
 
   const refMatch = path.match(/^\/api\/references\/([\w-]+)$/);

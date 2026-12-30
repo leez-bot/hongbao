@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { after, before, beforeEach, test } from 'node:test';
+import { createOpenAIImageProvider } from '../server/providers/openai-image.js';
+
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+const reference = { name: 'ref.png', ext: 'png', mime: 'image/png', data: PNG };
+
+let server;
+let origin;
+let seen;
+
+before(async () => {
+  server = createServer(async (req, res) => {
+    if (req.url === '/result.png') return res.end(PNG);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    seen.push({ method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(chunks) });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ created: 1, data: [{ url: `${origin}/result.png` }] }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server.close());
+beforeEach(() => (seen = []));
+
+const provider = (overrides) =>
+  createOpenAIImageProvider({
+    apiKey: 'test-key',
+    apiBase: `${origin}/compatible-mode/v1`,
+    model: 'qwen-image-2.1-turbo',
+    size: '960x1280',
+    generatePath: '/images/generations',
+    editPath: '/images/edits',
+    editImageField: 'image',
+    referenceMode: 'json',
+    timeoutMs: 5000,
+    ...overrides,
+  });
+
+// 字段依据：https://help.aliyun.com/zh/model-studio/qwen-image-generation-and-editing-api-reference
+test('json 方式把参考图作为 data URI 发到文生图接口', async () => {
+  const result = await provider().generate({ prompt: '新年好梦', reference });
+  assert.equal(seen.length, 1);
+  const [{ method, url, headers, body }] = seen;
+  assert.equal(method, 'POST');
+  assert.equal(url, '/compatible-mode/v1/images/generations');
+  assert.equal(headers['content-type'], 'application/json');
+  assert.equal(headers.authorization, 'Bearer test-key');
+  assert.deepEqual(JSON.parse(body), {
+    model: 'qwen-image-2.1-turbo',
+    prompt: '新年好梦',
+    n: 1,
+    size: '960x1280',
+    image: `data:image/png;base64,${PNG.toString('base64')}`,
+  });
+  assert.deepEqual(result.data, PNG);
+});
+
+test('没有参考图时不发送 image 字段', async () => {
+  await provider().generate({ prompt: '新年好梦', reference: null });
+  assert.equal('image' in JSON.parse(seen[0].body), false);
+});
+
+test('edits 方式仍以 multipart 上传到编辑接口', async () => {
+  await provider({ referenceMode: 'edits' }).generate({ prompt: '新年好梦', reference });
+  const [{ url, headers, body }] = seen;
+  assert.equal(url, '/compatible-mode/v1/images/edits');
+  assert.match(headers['content-type'], /^multipart\/form-data; boundary=/);
+  assert.ok(body.includes('name="image"; filename="ref.png"'));
+  assert.ok(body.includes(PNG));
+});
+
+test('没填业务空间 ID 时视为未配置，不发请求', async () => {
+  const p = provider({ apiBase: 'https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1' });
+  assert.equal(p.ready, false);
+  await assert.rejects(p.generate({ prompt: 'x' }), /业务空间 ID/);
+});
+
+test('拒绝未知的参考图方式', () => {
+  assert.throws(() => provider({ referenceMode: 'edit' }), /IMAGE_REFERENCE/);
+});

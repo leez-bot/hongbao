@@ -28,6 +28,7 @@ export const config = {
     generatePath: env('IMAGE_GENERATE_PATH', '/images/generations'),
     editPath: env('IMAGE_EDIT_PATH', '/images/edits'),
     editImageField: env('IMAGE_EDIT_IMAGE_FIELD', 'image'),
+    // edits：multipart 发到编辑接口；json：以 data URI 放进文生图 JSON；off：不传参考图。
     referenceMode: env('IMAGE_REFERENCE', 'edits'),
     timeoutMs: Number(env('IMAGE_TIMEOUT_MS', '120000')),
   },
@@ -41,4 +42,6 @@ export const SPEC = {
   maxBatch: 8,
   maxReferenceBytes: 8_000_000,
   maxReferences: 12,
+  // 裁好的 957×1278 PNG，未压缩约 4.9 MB。
+  maxImportBytes: 8_000_000,
 };

@@ -1,29 +1,46 @@
-const loadImage = (src) =>
+export const loadImage = (src) =>
   new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('原图加载失败'));
+    img.onerror = () => reject(new Error('图片加载失败'));
     img.src = src;
   });
 
-const toJpeg = (canvas, quality) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+const toBlob = (canvas, type, quality) => new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 
-// 居中裁剪到目标尺寸，并降低质量直到满足体积上限。
-export async function exportCover(src, spec) {
-  const img = await loadImage(src);
+// 在原图上取一块与封面同比例的最大区域。position 为 0～1，表示它在多余方向上的位置。
+export function cropRect(width, height, spec, position = 0.5) {
+  const ratio = spec.width / spec.height;
+  const axis = width / height > ratio ? 'x' : 'y';
+  const w = axis === 'x' ? height * ratio : width;
+  const h = axis === 'x' ? height : width / ratio;
+  return { axis, x: (width - w) * position, y: (height - h) * position, w, h };
+}
+
+function drawCover(img, rect, spec) {
   const canvas = document.createElement('canvas');
   canvas.width = spec.width;
   canvas.height = spec.height;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, spec.width, spec.height);
-  const scale = Math.max(spec.width / img.naturalWidth, spec.height / img.naturalHeight);
-  const w = img.naturalWidth * scale;
-  const h = img.naturalHeight * scale;
-  ctx.drawImage(img, (spec.width - w) / 2, (spec.height - h) / 2, w, h);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, spec.width, spec.height);
+  return canvas;
+}
 
+export async function cropToPng(img, rect, spec) {
+  const blob = await toBlob(drawCover(img, rect, spec), 'image/png');
+  if (!blob) throw new Error('裁剪失败，请换一张图片重试');
+  return blob;
+}
+
+// 居中裁剪到目标尺寸，并降低质量直到满足体积上限。
+export async function exportCover(src, spec) {
+  const img = await loadImage(src);
+  const canvas = drawCover(img, cropRect(img.naturalWidth, img.naturalHeight, spec), spec);
   for (let q = 92; q >= 20; q -= 4) {
-    const blob = await toJpeg(canvas, q / 100);
+    const blob = await toBlob(canvas, 'image/jpeg', q / 100);
     if (blob && blob.size <= spec.maxBytes) return blob;
   }
   throw new Error('无法把图片压缩到规定大小');

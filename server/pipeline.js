@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { SPEC } from './config.js';
-import { sniffImage } from './image-bytes.js';
+import { pngSize, sniffImage } from './image-bytes.js';
 import { validateCoverJpeg } from './jpeg.js';
 import { buildPrompt, getStyle } from './styles.js';
 
@@ -113,8 +113,38 @@ export function createPipeline({ store, image, market }) {
       return covers;
     },
 
+    // 裁剪在浏览器里由用户确认，这里只接收裁好的成图，避免服务端再悄悄改动画面。
+    importCover({ name, data }) {
+      const theme = String(name || '').trim();
+      if (!theme || theme.length > 40) throw new HttpError(400, '封面名称为 1～40 个字');
+      const size = pngSize(data);
+      if (!size) throw new HttpError(400, '导入的图片格式不正确，请在页面上重新选择');
+      if (size.width !== SPEC.width || size.height !== SPEC.height) {
+        throw new HttpError(400, `导入的图片应先裁剪为 ${SPEC.width}×${SPEC.height}`);
+      }
+      const id = randomUUID().slice(0, 12);
+      const now = new Date().toISOString();
+      const cover = store.add({
+        id,
+        theme,
+        styleId: null,
+        styleName: '导入成品图',
+        imported: true,
+        version: 1,
+        source: { file: store.writeFile(`${id}-v1.png`, data), mime: 'image/png', provider: 'import' },
+        status: 'draft',
+        upload: null,
+        createdAt: now,
+        updatedAt: now,
+        listing: null,
+      });
+      store.save();
+      return cover;
+    },
+
     async regenerate(id) {
       const cover = get(id, 'draft', 'confirmed', 'exported');
+      if (cover.imported) throw new HttpError(409, '导入的成品图不能重新生成，请重新导入');
       await render(cover);
       return commit(cover);
     },

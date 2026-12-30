@@ -19,6 +19,12 @@ export function sniffImage(buf) {
   return null;
 }
 
+// PNG 的宽高固定在文件头的 IHDR 段。
+export function pngSize(buf) {
+  if (buf.length < 24 || sniffImage(buf)?.ext !== 'png') return null;
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
 export function asImageResult(buf) {
   const kind = sniffImage(buf);
   if (!kind) throw new Error('生图接口返回的内容不是可识别的图片');

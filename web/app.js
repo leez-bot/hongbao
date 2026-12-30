@@ -1,19 +1,23 @@
-import { exportCover, redPacketPreview } from './cover.js';
+import { cropRect, cropToPng, exportCover, loadImage, redPacketPreview } from './cover.js';
 
 const $ = (sel) => document.querySelector(sel);
 const STATUS = { draft: '待确认', confirmed: '待导出', exported: '待上架', listed: '已上架' };
 const DEFAULT_PRICE = 8.9;
+const IMPORT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const MAX_IMPORT_FILE = 30_000_000;
 
 let state = { covers: [], styles: [], spec: {}, references: [], providers: { image: {} } };
 let styleId = null;
 let referenceId = null;
 let activeId = null;
 let busy = false;
+let importing = null;
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const src = (c) => `/api/covers/${c.id}/source?v=${c.version}`;
 const refSrc = (id) => `/api/references/${id}`;
+const defaultTitle = (c) => (c.imported ? c.theme : `${c.theme} · ${c.styleName}`).slice(0, 40);
 const yuan = (cents) => (cents / 100).toFixed(2).replace(/\.?0+$/, '');
 
 function toast(msg) {
@@ -25,8 +29,8 @@ function toast(msg) {
   toast.timer = setTimeout(() => el.hidePopover(), 3500);
 }
 
-async function api(path, body, method) {
-  const opts = {};
+async function api(path, body, method, headers) {
+  const opts = { headers };
   if (body !== undefined || method) {
     opts.method = method || 'POST';
     if (body instanceof Blob) opts.body = body;
@@ -80,6 +84,7 @@ function renderNotice() {
   const image = state.providers.image || {};
   const notes = [];
   if (image.notice) notes.push(image.notice);
+  if (!image.ready) notes.push('没有密钥也可以用“导入成品图”，把现成图片做成封面。');
   if (state.providers.market?.isMock) notes.push('上架目前使用本地模拟，不会真正发布。');
   if (referenceId && image.ready && !image.isMock && !image.supportsReference) {
     notes.push('当前配置不会把参考图传给模型。参考图仍会显示在界面上。');
@@ -127,7 +132,7 @@ function renderCards() {
           </button>`,
         )
         .join('')
-    : '<p class="empty">还没有封面。在左侧输入主题、选择风格后点击“生成封面”。</p>';
+    : '<p class="empty">还没有封面。在左侧输入主题后点击“生成封面”，或点右上角“导入成品图”。</p>';
   $('#batch-list').hidden = !covers.some((c) => c.status !== 'listed');
 
   const listed = covers.filter((c) => c.status === 'listed');
@@ -167,7 +172,7 @@ function renderDetail() {
       </div>`;
     if (c.status === 'exported') {
       controls += `<form id="list-form">
-        <label>商品名<input name="title" maxlength="40" required value="${esc(`${c.theme} · ${c.styleName}`.slice(0, 40))}" /></label>
+        <label>商品名<input name="title" maxlength="40" required value="${esc(defaultTitle(c))}" /></label>
         <label>价格（元）<input name="price" type="number" min="0.01" max="999" step="0.01" required value="${DEFAULT_PRICE}" /></label>
         <button type="submit" class="primary">模拟上架</button>
       </form>`;
@@ -177,7 +182,7 @@ function renderDetail() {
         <button type="button" data-act="shop">去模拟店铺看看</button></div>`;
     }
   }
-  if (c.status !== 'listed') controls += `<button type="button" data-act="regenerate">换一张</button>`;
+  if (c.status !== 'listed' && !c.imported) controls += `<button type="button" data-act="regenerate">换一张</button>`;
   const refNote = c.usedReference
     ? '<p class="muted">这张图生成时使用了参考图。</p>'
     : c.referenceId
@@ -190,7 +195,7 @@ function renderDetail() {
       <figure><img class="raw" src="${src(c)}" alt="封面原图" /><figcaption>原图</figcaption></figure>
       ${c.status === 'draft' ? '' : `<figure>${redPacketPreview(src(c))}<figcaption>模拟预览（非官方）</figcaption></figure>`}
       <div class="controls">${controls}${refNote}
-        <details><summary>生图提示词</summary><p>${esc(c.prompt)}</p></details>
+        ${c.imported ? '<p class="muted">这张是导入的成品图，左侧是裁剪后的画面。</p>' : `<details><summary>生图提示词</summary><p>${esc(c.prompt)}</p></details>`}
       </div>
     </div>`;
 }
@@ -264,7 +269,7 @@ $('#batch-list').addEventListener('click', () => {
       const cur = () => state.covers.find((c) => c.id === id);
       if (cur().status === 'draft') await actions.confirm(cur());
       if (cur().status === 'confirmed') await actions.export(cur());
-      await actions.list(cur(), `${cur().theme} · ${cur().styleName}`.slice(0, 40), DEFAULT_PRICE);
+      await actions.list(cur(), defaultTitle(cur()), DEFAULT_PRICE);
     }
     toast(`已模拟上架 ${pending.length} 张封面`);
   });
@@ -274,11 +279,118 @@ document.addEventListener('click', (e) => {
   const tab = e.target.closest('[data-tab]');
   if (tab) showTab(tab.dataset.tab);
   const card = e.target.closest('[data-id]');
-  if (card) {
-    activeId = card.dataset.id;
-    renderDetail();
-    $('#detail').showModal();
-  }
+  if (card) openDetail(card.dataset.id);
+});
+
+function openDetail(id) {
+  activeId = id;
+  renderDetail();
+  $('#detail').showModal();
+}
+
+const importer = $('#importer');
+
+function renderCrop() {
+  const { img, position } = importing;
+  const { naturalWidth: width, naturalHeight: height } = img;
+  const { spec } = state;
+  const rect = cropRect(width, height, spec, position);
+  Object.assign($('#crop-frame').style, {
+    left: `${(rect.x / width) * 100}%`,
+    top: `${(rect.y / height) * 100}%`,
+    width: `${(rect.w / width) * 100}%`,
+    height: `${(rect.h / height) * 100}%`,
+  });
+  const horizontal = rect.axis === 'x';
+  const before = Math.round(horizontal ? rect.x : rect.y);
+  const total = Math.round(horizontal ? width - rect.w : height - rect.h);
+  const percent = Math.round((total / (horizontal ? width : height)) * 100);
+  const [first, second] = horizontal ? ['左侧', '右侧'] : ['上方', '下方'];
+  $('#crop-position-row').hidden = !total;
+  $('#crop-position').value = Math.round(position * 100);
+  $('#crop-info').textContent = total
+    ? `原图 ${width}×${height}，和封面 ${spec.width}×${spec.height} 的比例不同。框外变暗的部分会被裁掉：${first} ${before} 像素、${second} ${total - before} 像素，共约 ${percent}%。拖动方框可以调整。`
+    : `原图 ${width}×${height}，比例与封面 ${spec.width}×${spec.height} 一致，不需要裁剪。`;
+  const enlarged = rect.w < spec.width;
+  $('#crop-warning').hidden = !enlarged;
+  $('#crop-warning').textContent = enlarged
+    ? `保留区域只有 ${Math.round(rect.w)}×${Math.round(rect.h)}，会放大到 ${spec.width}×${spec.height}，画面可能不够清晰。`
+    : '';
+}
+
+$('#import-open').addEventListener('click', () => $('#import-file').click());
+
+$('#import-file').addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  run(async () => {
+    if (!IMPORT_TYPES.includes(file.type)) throw new Error('成品图只支持 PNG、JPEG、WebP 或 GIF');
+    if (file.size > MAX_IMPORT_FILE) throw new Error(`成品图不能超过 ${MAX_IMPORT_FILE / 1e6} MB`);
+    const url = URL.createObjectURL(file);
+    let img;
+    try {
+      img = await loadImage(url);
+    } catch (err) {
+      URL.revokeObjectURL(url);
+      throw err;
+    }
+    importing = { url, img, position: 0.5 };
+    $('#crop-image').src = url;
+    $('#import-name').value = file.name.replace(/\.[^.]+$/, '').trim().slice(0, 40);
+    renderCrop();
+    importer.showModal();
+  });
+});
+
+$('#crop-position').addEventListener('input', (e) => {
+  importing.position = Number(e.target.value) / 100;
+  renderCrop();
+});
+
+$('#crop-box').addEventListener('pointerdown', (e) => {
+  const box = $('#crop-box');
+  const { width, height } = box.getBoundingClientRect();
+  const { img, position } = importing;
+  const { axis, w, h } = cropRect(img.naturalWidth, img.naturalHeight, state.spec);
+  const room = axis === 'x' ? width * (1 - w / img.naturalWidth) : height * (1 - h / img.naturalHeight);
+  if (room < 1) return;
+  const move = (ev) => {
+    const delta = axis === 'x' ? ev.clientX - e.clientX : ev.clientY - e.clientY;
+    importing.position = Math.min(1, Math.max(0, position + delta / room));
+    renderCrop();
+  };
+  const stop = () => {
+    box.removeEventListener('pointermove', move);
+    box.removeEventListener('pointerup', stop);
+    box.removeEventListener('pointercancel', stop);
+  };
+  box.setPointerCapture(e.pointerId);
+  box.addEventListener('pointermove', move);
+  box.addEventListener('pointerup', stop);
+  box.addEventListener('pointercancel', stop);
+});
+
+$('#import-close').addEventListener('click', () => importer.close());
+importer.addEventListener('close', () => {
+  URL.revokeObjectURL(importing.url);
+  $('#crop-image').removeAttribute('src');
+  importing = null;
+});
+
+$('#import-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  run(async () => {
+    const { img, position } = importing;
+    const rect = cropRect(img.naturalWidth, img.naturalHeight, state.spec, position);
+    const png = await cropToPng(img, rect, state.spec);
+    const name = encodeURIComponent($('#import-name').value.trim());
+    const cover = await api('/api/covers/import', png, 'POST', { 'X-Cover-Name': name });
+    put(cover);
+    importer.close();
+    openDetail(cover.id);
+    toast('已导入，请检查画面后确认');
+  });
 });
 
 const dialog = $('#detail');

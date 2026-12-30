@@ -70,8 +70,14 @@ function multipart(fields, file, fieldName) {
   };
 }
 
+const REFERENCE_MODES = ['edits', 'json', 'off'];
+
 export function createOpenAIImageProvider(image) {
+  if (!REFERENCE_MODES.includes(image.referenceMode)) {
+    throw new Error(`未知的 IMAGE_REFERENCE "${image.referenceMode}"，可选值为 ${REFERENCE_MODES.join('、')}`);
+  }
   const missing = [];
+  if (/[{}]/.test(image.apiBase)) missing.push('IMAGE_API_BASE 里的业务空间 ID');
   if (!image.apiKey) missing.push('IMAGE_API_KEY');
   if (!image.model) missing.push('IMAGE_MODEL');
   const ready = missing.length === 0;
@@ -101,10 +107,10 @@ export function createOpenAIImageProvider(image) {
     ready,
     missing,
     supportsReference,
-    notReadyMessage: `还没接上真实生图。请配置 ${missing.join(' 和 ') || '生图接口'} 后重启服务。`,
+    notReadyMessage: `还没接上真实生图。请配置 ${missing.join('、') || '生图接口'} 后重启服务。`,
     async generate({ prompt, reference }) {
       if (!ready) throw new Error(this.notReadyMessage);
-      if (reference && supportsReference) {
+      if (reference && image.referenceMode === 'edits') {
         const fields = { model: image.model, prompt, n: '1' };
         appendOptional(fields, image);
         const form = multipart(
@@ -118,6 +124,9 @@ export function createOpenAIImageProvider(image) {
         });
       }
       const payload = { model: image.model, prompt, n: 1 };
+      if (reference && image.referenceMode === 'json') {
+        payload.image = `data:${reference.mime};base64,${reference.data.toString('base64')}`;
+      }
       appendOptional(payload, image);
       return request(joinUrl(image.apiBase, image.generatePath), {
         headers: { 'Content-Type': 'application/json' },

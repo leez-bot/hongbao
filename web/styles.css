@@ -105,6 +105,14 @@ figure .raw, figure .packet { border-radius: 10px; overflow: hidden; }
 figcaption { text-align: center; font-size: 12px; color: var(--muted); margin-top: 6px; }
 .controls { display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.6; }
 .controls p { margin: 0; }
+.section-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.import-body { display: grid; grid-template-columns: 1.6fr 1fr; gap: 20px; padding: 20px; align-items: start; }
+.crop-stage { display: grid; place-items: center; background: var(--bg); border-radius: 10px; padding: 12px; }
+.crop-box { position: relative; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.crop-box:active { cursor: grabbing; }
+.crop-box img { display: block; max-width: 100%; max-height: 62vh; }
+.crop-frame { position: absolute; outline: 2px solid var(--gold); outline-offset: -2px; box-shadow: 0 0 0 9999px rgba(30, 10, 8, 0.62); }
+.crop-warning { background: #fff1d6; color: #7a5418; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
 .file { display: flex; flex-direction: column; gap: 4px; background: var(--bg); padding: 12px; border-radius: 10px; }
 .file a { color: var(--red); }
 #list-form button { width: 100%; margin-top: 6px; }
@@ -121,5 +129,6 @@ summary { cursor: pointer; }
   main { padding: 16px; }
   .studio { grid-template-columns: 1fr; }
   .detail-body { grid-auto-flow: row; }
+  .import-body { grid-template-columns: 1fr; }
   figure { max-width: 260px; width: 100%; margin: 0 auto; }
 }
