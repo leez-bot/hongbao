@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ROOT, SPEC, config } from './config.js';
-import { HttpError, createPipeline } from './pipeline.js';
+import { HttpError, createPipeline, publicReference } from './pipeline.js';
 import { createImageProvider } from './providers/image.js';
 import { createMarketProvider } from './providers/market.js';
 import { createStore } from './store.js';
@@ -48,6 +48,21 @@ async function readJson(req) {
   }
 }
 
+function imageStatus() {
+  return {
+    name: image.name,
+    isMock: image.isMock,
+    ready: image.ready,
+    missing: image.missing || [],
+    supportsReference: image.supportsReference,
+    notice: image.isMock
+      ? '当前是本地模拟生图，主题不会真正画进画面，也不能当作正式作品。要出真实封面，请把 IMAGE_PROVIDER 设为 openai 并配置密钥。'
+      : image.ready
+        ? ''
+        : image.notReadyMessage,
+  };
+}
+
 async function route(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const path = url.pathname;
@@ -62,14 +77,34 @@ async function route(req, res) {
       spec: SPEC,
       styles: STYLES.map(({ id, name, bg, colors }) => ({ id, name, bg, colors })),
       providers: {
-        image: { name: image.name, isMock: image.isMock },
+        image: imageStatus(),
         market: { name: market.name, isMock: market.isMock },
       },
+      references: store.references().map(publicReference),
       covers: store.all(),
     });
   }
   if (method === 'POST' && path === '/api/covers') {
     return send(res, 201, await pipeline.generate(await readJson(req)));
+  }
+  if (method === 'POST' && path === '/api/references') {
+    const data = await readBody(req, SPEC.maxReferenceBytes);
+    const rawName = req.headers['x-filename'];
+    let name = 'reference';
+    try {
+      name = decodeURIComponent(String(rawName || 'reference'));
+    } catch {
+      name = String(rawName || 'reference');
+    }
+    return send(res, 201, pipeline.addReference({ name, data }));
+  }
+
+  const refMatch = path.match(/^\/api\/references\/([\w-]+)$/);
+  if (refMatch) {
+    const ref = store.findReference(refMatch[1]);
+    if (!ref) throw new HttpError(404, '参考图不存在');
+    if (method === 'GET') return send(res, 200, store.readFile(ref.file), ref.mime);
+    if (method === 'DELETE') return send(res, 200, pipeline.removeReference(ref.id));
   }
 
   const match = path.match(/^\/api\/covers\/([\w-]+)\/(\w+)$/);
@@ -103,5 +138,8 @@ createServer((req, res) => {
     send(res, err.status || 500, { error: err.status ? err.message : '服务器错误' });
   });
 }).listen(config.port, config.host, () => {
+  const status = imageStatus();
   console.log(`红包封面 Demo 已启动：http://${config.host}:${config.port}`);
+  if (status.notice) console.log(status.notice);
+  else console.log(`生图服务：${status.name}${config.image.model ? ` / ${config.image.model}` : ''}`);
 });

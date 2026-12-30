@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { SPEC } from './config.js';
+import { sniffImage } from './image-bytes.js';
 import { validateCoverJpeg } from './jpeg.js';
 import { buildPrompt, getStyle } from './styles.js';
 
@@ -8,6 +9,14 @@ export class HttpError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+function safeName(name) {
+  const base = String(name || 'reference')
+    .replace(/[/\\?%*:|"<>]/g, '')
+    .trim()
+    .slice(0, 80);
+  return base || 'reference';
 }
 
 // 封面状态流转：draft -> confirmed -> exported -> listed
@@ -19,16 +28,47 @@ export function createPipeline({ store, image, market }) {
     return cover;
   }
 
+  function requireImage() {
+    if (!image.ready) throw new HttpError(503, image.notReadyMessage);
+  }
+
+  function loadReference(referenceId) {
+    if (!referenceId) return null;
+    const ref = store.findReference(referenceId);
+    if (!ref) throw new HttpError(400, '参考图不存在，请重新上传');
+    return {
+      id: ref.id,
+      name: ref.name,
+      mime: ref.mime,
+      ext: ref.ext,
+      data: store.readFile(ref.file),
+    };
+  }
+
   async function render(cover) {
+    requireImage();
     const style = getStyle(cover.styleId);
+    const reference = loadReference(cover.referenceId);
     cover.seed = randomInt(1, 2 ** 31);
     cover.version = (cover.version || 0) + 1;
-    const result = await image.generate({ prompt: cover.prompt, style, seed: cover.seed });
+    cover.prompt = buildPrompt(cover.theme, style, { hasReference: Boolean(reference) });
+    let result;
+    try {
+      result = await image.generate({
+        prompt: cover.prompt,
+        style,
+        seed: cover.seed,
+        reference: reference && image.supportsReference ? reference : null,
+      });
+    } catch (err) {
+      throw new HttpError(err.status || 502, err.message || '生图失败');
+    }
     cover.source = {
       file: store.writeFile(`${cover.id}-v${cover.version}.${result.ext}`, result.data),
       mime: result.mime,
       provider: image.name,
     };
+    cover.usedReference = Boolean(reference && image.supportsReference);
     cover.status = 'draft';
     cover.upload = null;
   }
@@ -40,9 +80,11 @@ export function createPipeline({ store, image, market }) {
   }
 
   return {
-    async generate({ themes, styleId }) {
+    async generate({ themes, styleId, referenceId }) {
+      requireImage();
       const style = getStyle(styleId);
       if (!style) throw new HttpError(400, '请选择风格');
+      if (referenceId) loadReference(referenceId);
       const list = (Array.isArray(themes) ? themes : [])
         .map((t) => String(t).trim())
         .filter(Boolean);
@@ -58,15 +100,16 @@ export function createPipeline({ store, image, market }) {
           theme,
           styleId,
           styleName: style.name,
-          prompt: buildPrompt(theme, style),
+          prompt: buildPrompt(theme, style, { hasReference: Boolean(referenceId) }),
+          referenceId: referenceId || null,
           createdAt: now,
           updatedAt: now,
           listing: null,
         };
         await render(cover);
         covers.push(store.add(cover));
+        store.save();
       }
-      store.save();
       return covers;
     },
 
@@ -110,5 +153,45 @@ export function createPipeline({ store, image, market }) {
       cover.status = 'listed';
       return commit(cover);
     },
+
+    addReference({ name, data }) {
+      if (store.references().length >= SPEC.maxReferences) {
+        throw new HttpError(400, `最多保存 ${SPEC.maxReferences} 张参考图，请先删除不用的`);
+      }
+      if (!data?.length) throw new HttpError(400, '请选择一张参考图');
+      if (data.length > SPEC.maxReferenceBytes) throw new HttpError(413, '参考图不能超过 8 MB');
+      const kind = sniffImage(data);
+      if (!kind || kind.ext === 'svg') throw new HttpError(400, '参考图只支持 PNG、JPEG、WebP 或 GIF');
+      const id = randomUUID().slice(0, 12);
+      const ref = {
+        id,
+        name: safeName(name),
+        file: store.writeFile(`ref-${id}.${kind.ext}`, data),
+        mime: kind.mime,
+        ext: kind.ext,
+        bytes: data.length,
+        createdAt: new Date().toISOString(),
+      };
+      store.addReference(ref);
+      store.save();
+      return publicReference(ref);
+    },
+
+    removeReference(id) {
+      const ref = store.removeReference(id);
+      if (!ref) throw new HttpError(404, '参考图不存在');
+      store.save();
+      return { ok: true };
+    },
+  };
+}
+
+export function publicReference(ref) {
+  return {
+    id: ref.id,
+    name: ref.name,
+    mime: ref.mime,
+    bytes: ref.bytes,
+    createdAt: ref.createdAt,
   };
 }

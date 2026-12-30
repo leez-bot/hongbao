@@ -7,12 +7,30 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const envFile = join(ROOT, '.env');
 if (existsSync(envFile) && process.loadEnvFile) process.loadEnvFile(envFile);
 
+function env(name, fallback = '') {
+  const value = process.env[name];
+  return value == null || value === '' ? fallback : value;
+}
+
 export const config = {
   port: Number(process.env.PORT || 3000),
   host: process.env.HOST || '127.0.0.1',
   dataDir: process.env.DATA_DIR || join(ROOT, 'data'),
-  imageProvider: process.env.IMAGE_PROVIDER || 'mock',
-  marketProvider: process.env.MARKET_PROVIDER || 'mock',
+  imageProvider: env('IMAGE_PROVIDER', 'openai'),
+  marketProvider: env('MARKET_PROVIDER', 'mock'),
+  image: {
+    apiKey: env('IMAGE_API_KEY'),
+    apiBase: env('IMAGE_API_BASE', 'https://api.openai.com/v1').replace(/\/+$/, ''),
+    model: env('IMAGE_MODEL'),
+    size: env('IMAGE_SIZE'),
+    quality: env('IMAGE_QUALITY'),
+    responseFormat: env('IMAGE_RESPONSE_FORMAT'),
+    generatePath: env('IMAGE_GENERATE_PATH', '/images/generations'),
+    editPath: env('IMAGE_EDIT_PATH', '/images/edits'),
+    editImageField: env('IMAGE_EDIT_IMAGE_FIELD', 'image'),
+    referenceMode: env('IMAGE_REFERENCE', 'edits'),
+    timeoutMs: Number(env('IMAGE_TIMEOUT_MS', '120000')),
+  },
 };
 
 // 静态封面的导出规格，来自参考项目的约定；实际上传以微信红包封面开放平台为准。
@@ -21,4 +39,6 @@ export const SPEC = {
   height: 1278,
   maxBytes: 500_000,
   maxBatch: 8,
+  maxReferenceBytes: 8_000_000,
+  maxReferences: 12,
 };

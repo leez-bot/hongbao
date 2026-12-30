@@ -44,17 +44,26 @@ nav button { background: transparent; border-color: transparent; color: #f5d9d2;
 nav button.active { background: #fff; color: var(--red-dark); }
 #shop-count { font-weight: 700; margin-left: 4px; }
 .notice { background: #fff1d6; color: #7a5418; font-size: 13px; padding: 8px 28px; }
+.notice.warn { background: #fde8e6; color: #8f1d1a; }
 main { max-width: 1320px; margin: 0 auto; padding: 24px 28px; }
 
-.studio { display: grid; grid-template-columns: 290px 1fr; gap: 24px; align-items: start; }
+.studio { display: grid; grid-template-columns: 320px 1fr; gap: 24px; align-items: start; }
 .panel { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
 .field-label { margin-top: 14px; }
 .styles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
 .styles button { display: flex; align-items: center; gap: 6px; padding: 7px; font-size: 13px; }
 .styles button.active { border-color: var(--red); box-shadow: 0 0 0 1px var(--red); }
 .styles i { width: 16px; height: 16px; border-radius: 4px; flex: none; }
-#generate { width: 100%; }
+#generate { width: 100%; margin-top: 16px; }
 .steps { margin: 18px 0 0; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.9; }
+.ref-box { display: flex; flex-direction: column; gap: 8px; }
+.ref-box input[type="file"] { padding: 6px; background: #fff; }
+.ref-preview { display: grid; grid-template-columns: 108px 1fr; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.ref-preview img { width: 108px; height: 144px; object-fit: cover; border-radius: 8px; background: #fff; }
+.ref-preview strong { display: block; font-size: 13px; margin-bottom: 8px; word-break: break-all; }
+.ref-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.ref-thumb { padding: 0; width: 44px; height: 58px; overflow: hidden; border-radius: 6px; }
+.ref-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; min-height: 38px; }
 .section-head h2 { margin: 0; }

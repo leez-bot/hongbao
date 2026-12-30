@@ -1,16 +1,16 @@
-import { SPEC } from '../config.js';
+import { SPEC, config } from '../config.js';
+import { createOpenAIImageProvider } from './openai-image.js';
 
 /**
  * 图片生成服务的统一接口：
- *   generate({ prompt, style, seed }) => Promise<{ ext, mime, data: Buffer }>
+ *   generate({ prompt, style, seed, reference }) => Promise<{ ext, mime, data: Buffer }>
  *
  * 图片内容只应包含封面原图本身。
  */
-export function createImageProvider(name) {
+export function createImageProvider(name = config.imageProvider) {
   if (name === 'mock') return mockProvider;
-  // TODO(真实接入): 在这里接入 AI 生图服务，使用 process.env.IMAGE_API_KEY，
-  // 把 prompt 发送给模型并返回生成的 PNG/JPEG。
-  throw new Error(`未知的图片生成服务 "${name}"，目前只实现了 mock`);
+  if (name === 'openai' || name === 'http') return createOpenAIImageProvider(config.image);
+  throw new Error(`未知的图片生成服务 "${name}"，可选值为 openai、http 或 mock`);
 }
 
 const { width: W, height: H } = SPEC;
@@ -18,6 +18,10 @@ const { width: W, height: H } = SPEC;
 const mockProvider = {
   name: 'mock',
   isMock: true,
+  ready: true,
+  missing: [],
+  supportsReference: false,
+  notReadyMessage: '',
   async generate({ style, seed }) {
     return { ext: 'svg', mime: 'image/svg+xml', data: Buffer.from(renderSvg(style, seed)) };
   },

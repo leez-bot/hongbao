@@ -53,11 +53,15 @@ export function getStyle(id) {
   return STYLES.find((s) => s.id === id);
 }
 
-export function buildPrompt(theme, style) {
+export function buildPrompt(theme, style, { hasReference } = {}) {
   return [
     `微信红包封面插画，3:4 竖图。主题：${theme}。`,
+    `画面必须围绕这个主题来画，让人一眼能看出主题内容。`,
     `风格：${style.prompt}。`,
     '主体位于画面中上部，避开顶部头像、昵称、祝福语区域和底部开红包按钮区域。',
     '画面中不要出现文字、头像、按钮或红包下摆。',
+    hasReference
+      ? '请参考附带参考图的构图、配色和材质气质重新绘制，不要照抄参考图里的文字、商标或具体人物。'
+      : '',
   ].join('');
 }
