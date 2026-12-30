@@ -41,6 +41,8 @@ export const SPEC = {
   height: 1278,
   maxBytes: 500_000,
   maxBatch: 8,
+  // 千问建议提示词不超过 4500 Token，500 字加上固定要求仍有充足余量。
+  maxDescription: 500,
   maxReferenceBytes: 8_000_000,
   maxReferences: 12,
   // 裁好的 957×1278 PNG，未压缩约 4.9 MB。

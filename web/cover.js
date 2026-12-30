@@ -46,13 +46,13 @@ export async function exportCover(src, spec) {
   throw new Error('无法把图片压缩到规定大小');
 }
 
-// 近似的红包展示效果，仅用于预览。
+// 近似的拆红包页效果，仅用于预览。遮挡位置按微信红包封面开放平台“封面设计”里的示意图测量。
 export function redPacketPreview(src) {
   return `<div class="packet">
     <img src="${src}" alt="" />
-    <div class="packet-user"><i></i><b>微信用户</b><span>恭喜发财，大吉大利</span></div>
-    <svg class="packet-flap" viewBox="0 0 957 1278" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M0 875 Q478.5 1015 957 875 L957 1278 L0 1278Z" fill="#d9543b" stroke="#e8a35a" stroke-width="4"/>
+    <div class="packet-user"><div><i></i><b>微信用户的红包</b></div><span>恭喜发财，大吉大利</span></div>
+    <svg class="packet-flap" viewBox="0 0 957 1571" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 1163 Q478.5 1393 957 1163 L957 1571 L0 1571Z" fill="#d9543b" stroke="#e8a35a" stroke-width="4"/>
     </svg>
     <div class="packet-open">开</div>
   </div>`;

@@ -22,17 +22,13 @@
       <section id="studio" class="studio">
         <form id="create-form" class="panel">
           <h2>批量生成封面</h2>
-          <label for="themes">主题（每行单独生成一张封面）</label>
-          <textarea id="themes" rows="5" required aria-describedby="themes-hint">橘子汽水云
-春日花信
-新年好梦</textarea>
-          <p class="muted" id="themes-hint">几行就是几张封面，不会合成一张图。描述同一张图时，请写在同一行，最多 40 个字。选了参考图时，每张都会用到它。</p>
-          <div class="field-label">风格</div>
-          <div id="styles" class="styles"></div>
+          <label for="themes">画面描述（每行单独生成一张封面）</label>
+          <textarea id="themes" rows="8" required aria-describedby="themes-hint"></textarea>
+          <p class="muted" id="themes-hint">几行就是几张封面，不会合成一张图。描述同一张图时，请写在同一行，最多 <span id="max-description"></span> 个字。画什么、什么风格、写什么字，都由描述决定。要写的字请用引号标出。选了参考图时，每张都会用到它。</p>
           <div class="field-label">参考图（可选）</div>
           <div class="ref-box">
             <input id="ref-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" />
-            <p class="muted" id="ref-hint">上传一张示例图或参考图后，生图时会把它交给支持参考图的接口。</p>
+            <p class="muted" id="ref-hint"></p>
             <div id="ref-preview" class="ref-preview" hidden>
               <img id="ref-image" alt="已上传的参考图" />
               <div>

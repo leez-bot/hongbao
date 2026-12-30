@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { SPEC } from './config.js';
 import { pngSize, sniffImage } from './image-bytes.js';
 import { validateCoverJpeg } from './jpeg.js';
-import { buildPrompt, getStyle } from './styles.js';
+import { buildPrompt } from './prompt.js';
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -22,6 +22,7 @@ function safeName(name) {
 export const isActive = (cover) => cover.task?.state === 'queued' || cover.task?.state === 'running';
 
 const oneLine = (text) => String(text).replace(/\s+/g, ' ').trim();
+const brief = (text) => (text.length > 20 ? `${text.slice(0, 20)}…` : text);
 const seconds = (ms) => (ms / 1000).toFixed(1);
 
 function logToTerminal(message) {
@@ -61,13 +62,12 @@ export function createPipeline({ store, image, market, concurrency = 1, log = lo
   }
 
   async function render(cover) {
-    const style = getStyle(cover.styleId);
     const reference = loadReference(cover.referenceId);
     const usedReference = Boolean(reference && image.supportsReference);
     const seed = randomInt(1, 2 ** 31);
     const version = (cover.version || 0) + 1;
-    const prompt = buildPrompt(cover.theme, style, { hasReference: Boolean(reference) });
-    const result = await image.generate({ prompt, style, seed, reference: usedReference ? reference : null });
+    const prompt = buildPrompt(cover.theme, { hasReference: usedReference });
+    const result = await image.generate({ prompt, seed, reference: usedReference ? reference : null });
     const file = store.writeFile(`${cover.id}-v${version}.${result.ext}`, result.data);
     Object.assign(cover, {
       seed,
@@ -83,7 +83,7 @@ export function createPipeline({ store, image, market, concurrency = 1, log = lo
   async function work(cover) {
     const started = Date.now();
     const { index, total } = cover.batch || {};
-    const label = `${cover.id}「${oneLine(cover.theme)}」${cover.version ? '换一张' : total ? `第 ${index}/${total} 张` : ''}`;
+    const label = `${cover.id}「${brief(oneLine(cover.theme))}」${cover.version ? '换一张' : total ? `第 ${index}/${total} 张` : ''}`;
     cover.task = { state: 'running', startedAt: new Date(started).toISOString() };
     // 先落盘再调用接口：服务中途退出时，重启后能认出这张可能已经提交过。
     store.save();
@@ -150,17 +150,17 @@ export function createPipeline({ store, image, market, concurrency = 1, log = lo
       log(`上次有 ${left.length} 张没有完成，已标为中断，不会自动重试`);
     },
 
-    generate({ themes, styleId, referenceId }) {
+    // themes 是每张封面的画面描述。字段名沿用旧版，旧数据不用迁移。
+    generate({ themes, referenceId }) {
       requireImage();
-      const style = getStyle(styleId);
-      if (!style) throw new HttpError(400, '请选择风格');
       if (referenceId) loadReference(referenceId);
       const list = (Array.isArray(themes) ? themes : [])
         .map((t) => String(t).trim())
         .filter(Boolean);
-      if (!list.length) throw new HttpError(400, '请输入至少一个主题');
+      if (!list.length) throw new HttpError(400, '请至少写一行画面描述');
       if (list.length > SPEC.maxBatch) throw new HttpError(400, `一次最多生成 ${SPEC.maxBatch} 张`);
-      if (list.some((t) => t.length > 40)) throw new HttpError(400, '每个主题最多 40 个字');
+      const tooLong = list.findIndex((t) => t.length > SPEC.maxDescription);
+      if (tooLong >= 0) throw new HttpError(400, `第 ${tooLong + 1} 条画面描述超过 ${SPEC.maxDescription} 个字`);
       const left = store.all().filter(isActive).length;
       if (left) throw new HttpError(409, `还有 ${left} 张正在生成，请等它们完成后再提交`);
 
@@ -168,8 +168,6 @@ export function createPipeline({ store, image, market, concurrency = 1, log = lo
       const covers = list.map((theme, i) => ({
         id: randomUUID().slice(0, 12),
         theme,
-        styleId,
-        styleName: style.name,
         referenceId: referenceId || null,
         batch: { index: i + 1, total: list.length },
         version: 0,
@@ -199,8 +197,6 @@ export function createPipeline({ store, image, market, concurrency = 1, log = lo
       const cover = store.add({
         id,
         theme,
-        styleId: null,
-        styleName: '导入成品图',
         imported: true,
         version: 1,
         source: { file: store.writeFile(`${id}-v1.png`, data), mime: 'image/png', provider: 'import' },

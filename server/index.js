@@ -6,7 +6,6 @@ import { HttpError, createPipeline, publicReference } from './pipeline.js';
 import { createImageProvider } from './providers/image.js';
 import { createMarketProvider } from './providers/market.js';
 import { createStore } from './store.js';
-import { STYLES } from './styles.js';
 
 const store = createStore(config.dataDir);
 const image = createImageProvider(config.imageProvider);
@@ -69,7 +68,7 @@ function imageStatus() {
     missing: image.missing || [],
     supportsReference: image.supportsReference,
     notice: image.isMock
-      ? '当前是本地模拟生图，主题不会真正画进画面，也不能当作正式作品。要出真实封面，请把 IMAGE_PROVIDER 设为 openai 并配置密钥。'
+      ? '当前是本地模拟生图，画面描述不会真正画出来，也不能当作正式作品。要出真实封面，请把 IMAGE_PROVIDER 设为 openai 并配置密钥。'
       : image.ready
         ? ''
         : image.notReadyMessage,
@@ -88,7 +87,6 @@ async function route(req, res) {
   if (method === 'GET' && path === '/api/state') {
     return send(res, 200, {
       spec: SPEC,
-      styles: STYLES.map(({ id, name, bg, colors }) => ({ id, name, bg, colors })),
       providers: {
         image: imageStatus(),
         market: { name: market.name, isMock: market.isMock },

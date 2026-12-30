@@ -8,8 +8,7 @@ const DEFAULT_PRICE = 8.9;
 const IMPORT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 const MAX_IMPORT_FILE = 30_000_000;
 
-let state = { covers: [], styles: [], spec: {}, references: [], providers: { image: {} } };
-let styleId = null;
+let state = { covers: [], spec: {}, references: [], providers: { image: {} } };
 let referenceId = null;
 let activeId = null;
 let busy = false;
@@ -24,7 +23,12 @@ const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const src = (c) => `/api/covers/${c.id}/source?v=${c.version}`;
 const refSrc = (id) => `/api/references/${id}`;
-const defaultTitle = (c) => (c.imported ? c.theme : `${c.theme} · ${c.styleName}`).slice(0, 40);
+// 描述可能很长，名称只取第一小句，最多 20 个字。
+const shortName = (c) => {
+  const chars = [...(c.theme.split(/[，。；！？]/)[0].trim() || c.theme)];
+  return chars.length > 20 ? `${chars.slice(0, 19).join('')}…` : chars.join('');
+};
+const sourceLabel = (c) => (c.imported ? '导入成品图' : c.referenceId ? '描述 + 参考图' : '按描述生成');
 const isActive = (c) => c.task?.state === 'queued' || c.task?.state === 'running';
 const hasImage = (c) => c.version > 0;
 const canList = (c) => hasImage(c) && !isActive(c) && c.status !== 'listed';
@@ -171,17 +175,20 @@ const themeLines = () => $('#themes').value.split('\n').map((t) => t.trim()).fil
 function renderGenerate() {
   const left = state.covers.filter(isActive).length;
   const count = themeLines().length;
-  const max = state.spec.maxBatch;
-  $('#generate').disabled = submitting || left > 0 || count > max;
+  const { maxBatch: max, maxDescription } = state.spec;
+  const tooLong = themeLines().findIndex((t) => t.length > maxDescription);
+  $('#generate').disabled = submitting || left > 0 || count > max || tooLong >= 0;
   $('#generate').textContent = submitting
     ? '正在提交…'
     : left
       ? `正在生成，还剩 ${left} 张…`
       : count > max
         ? `一次最多 ${max} 张，现在有 ${count} 行`
-        : count
-          ? `生成 ${count} 张封面`
-          : '生成封面';
+        : tooLong >= 0
+          ? `第 ${tooLong + 1} 条描述超过 ${maxDescription} 字`
+          : count
+            ? `生成 ${count} 张封面`
+            : '生成封面';
   $('#generate-hint').textContent = left ? '出一张显示一张。可以刷新页面，不会重复提交；请不要关闭终端里的服务。' : '';
 }
 
@@ -205,8 +212,8 @@ function renderCard(c) {
       ? `<img class="raw" src="${src(c)}" alt="" />`
       : redPacketPreview(src(c));
   const body = `<div class="thumb">${picture}${hasImage(c) && isActive(c) ? renderWaiting(c, 'cover') : ''}</div>
-    <div class="card-body"><strong title="${esc(c.theme)}">${esc(c.theme)}</strong>
-    <div><span class="muted">${esc(c.styleName)}</span>${tag(c)}</div></div>`;
+    <div class="card-body"><strong title="${esc(shortName(c))}">${esc(c.theme)}</strong>
+    <div><span class="muted">${sourceLabel(c)}</span>${tag(c)}</div></div>`;
   const error = c.task?.error
     ? `<div class="card-error"><p>${esc(c.task.error)}</p><div>
         <button type="button" class="primary" data-card-act="regenerate" data-cover="${c.id}">重试</button>
@@ -236,9 +243,10 @@ function renderReference() {
   if (!state.providers.image?.supportsReference && referenceId) {
     $('#ref-hint').textContent = '已选中参考图。若接口支持，生成时会把它传给模型。';
   } else if (referenceId) {
-    $('#ref-hint').textContent = '生成时会把这张参考图传给模型。';
+    $('#ref-hint').textContent =
+      '想保留图里的人物或物品，请在描述里写明，例如“以参考图里的小孩为主角，保持长相和发型”。不写明时，只借鉴构图和配色。';
   } else {
-    $('#ref-hint').textContent = '上传一张示例图或参考图后，生图时会把它交给支持参考图的接口。';
+    $('#ref-hint').textContent = '可以上传照片或示例图，和描述一起交给模型。';
   }
 }
 
@@ -246,7 +254,7 @@ function renderCards() {
   const covers = state.covers;
   $('#covers').innerHTML = covers.length
     ? covers.map(renderCard).join('')
-    : '<p class="empty">还没有封面。在左侧输入主题后点击“生成封面”，或点右上角“导入成品图”。</p>';
+    : '<p class="empty">还没有封面。在左侧写好画面描述后点击“生成封面”，或点右上角“导入成品图”。</p>';
   $('#batch-list').hidden = !covers.some(canList);
 
   const listed = covers.filter((c) => c.status === 'listed');
@@ -288,7 +296,7 @@ function renderDetail() {
       </div>`;
     if (c.status === 'exported') {
       controls += `<form id="list-form">
-        <label>商品名<input name="title" maxlength="40" required value="${esc(defaultTitle(c))}" /></label>
+        <label>商品名<input name="title" maxlength="40" required value="${esc(shortName(c))}" /></label>
         <label>价格（元）<input name="price" type="number" min="0.01" max="999" step="0.01" required value="${DEFAULT_PRICE}" /></label>
         <button type="submit" class="primary">模拟上架</button>
       </form>`;
@@ -308,13 +316,18 @@ function renderDetail() {
       ? '<p class="muted">当时选择了参考图，但当前接口没有把它传给模型。</p>'
       : '';
 
-  dialog.innerHTML = `<div class="detail-head"><h2>${esc(c.theme)} ${tag(c)}</h2>
+  dialog.innerHTML = `<div class="detail-head"><h2>${esc(shortName(c))} ${tag(c)}</h2>
       <button type="button" data-act="close" aria-label="关闭">×</button></div>
     <div class="detail-body">
       <figure><div class="thumb"><img class="raw" src="${src(c)}" alt="封面原图" />${isActive(c) ? renderWaiting(c, 'cover') : ''}</div><figcaption>原图</figcaption></figure>
       ${c.status === 'draft' ? '' : `<figure>${redPacketPreview(src(c))}<figcaption>模拟预览（非官方）</figcaption></figure>`}
       <div class="controls">${controls}${refNote}
-        ${c.imported ? '<p class="muted">这张是导入的成品图，左侧是裁剪后的画面。</p>' : `<details><summary>生图提示词</summary><p>${esc(c.prompt)}</p></details>`}
+        ${
+          c.imported
+            ? '<p class="muted">这张是导入的成品图，左侧是裁剪后的画面。</p>'
+            : `<p class="description">${esc(c.theme)}</p>
+              <details><summary>实际发送的提示词</summary><p>${esc(c.prompt)}</p></details>`
+        }
       </div>
     </div>`;
 }
@@ -343,7 +356,7 @@ $('#create-form').addEventListener('submit', (e) => {
     submitting = true;
     renderGenerate();
     try {
-      applyProgress(await api('/api/covers', { themes, styleId, referenceId }));
+      applyProgress(await api('/api/covers', { themes, referenceId }));
     } catch (err) {
       // 可能已经提交成功只是没收到回应，或另一个页面正在生成：先取回真实进度。
       await api('/api/covers').then(applyProgress, () => {});
@@ -361,13 +374,6 @@ $('#covers').addEventListener('click', (e) => {
   if (!button) return;
   const cover = state.covers.find((c) => c.id === button.dataset.cover);
   run(() => actions[button.dataset.cardAct](cover));
-});
-
-$('#styles').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-style]');
-  if (!b) return;
-  styleId = b.dataset.style;
-  for (const el of $('#styles').children) el.classList.toggle('active', el === b);
 });
 
 $('#ref-file').addEventListener('change', (e) => {
@@ -408,7 +414,7 @@ $('#batch-list').addEventListener('click', () => {
       const cur = () => state.covers.find((c) => c.id === id);
       if (cur().status === 'draft') await actions.confirm(cur());
       if (cur().status === 'confirmed') await actions.export(cur());
-      await actions.list(cur(), defaultTitle(cur()), DEFAULT_PRICE);
+      await actions.list(cur(), shortName(cur()), DEFAULT_PRICE);
     }
     toast(`已模拟上架 ${pending.length} 张封面`);
   });
@@ -556,12 +562,8 @@ dialog.addEventListener('submit', (e) => {
 
 state = await api('/api/state');
 clockOffset = Date.now() - state.now;
-styleId = state.styles[0].id;
-$('#themes').placeholder = `最多 ${state.spec.maxBatch} 个主题`;
-$('#styles').innerHTML = state.styles
-  .map(
-    (s) => `<button type="button" data-style="${s.id}" class="${s.id === styleId ? 'active' : ''}">
-      <i style="background:linear-gradient(${s.bg[0]}, ${s.colors[0]})"></i>${esc(s.name)}</button>`,
-  )
-  .join('');
+$('#max-description').textContent = state.spec.maxDescription;
+$('#themes').placeholder = `例如：
+一只戴红围巾的橘猫坐在雪地里，身后是暖黄色灯笼，水彩插画，写上“新年快乐”四个字
+每行一张，最多 ${state.spec.maxBatch} 行`;
 render();
