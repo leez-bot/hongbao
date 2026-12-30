@@ -5,7 +5,21 @@ function joinUrl(base, path) {
   return `${base}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
-function publicError(status, bodyText) {
+// 接口的报错可能原样带回请求内容，显示和打印前去掉密钥与图片数据。
+function redact(text, apiKey) {
+  const clean = text.replace(/data:[\w/+.-]+;base64,[\w+/=]*/g, '[图片数据]');
+  return apiKey ? clean.replaceAll(apiKey, '[密钥]') : clean;
+}
+
+function describeFailure(err, timeoutMs, fallback) {
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+    return `生图接口超过 ${Math.round(timeoutMs / 1000)} 秒没有返回结果，已停止等待，但这次请求可能已经计费。经常这样时请增大 IMAGE_TIMEOUT_MS`;
+  }
+  if (err?.cause?.code === 'UND_ERR_HEADERS_TIMEOUT') return '生图接口超过 300 秒没有返回结果，已停止等待，但这次请求可能已经计费';
+  return fallback;
+}
+
+function publicError(status, bodyText, apiKey) {
   let detail = '';
   try {
     const json = JSON.parse(bodyText);
@@ -13,7 +27,7 @@ function publicError(status, bodyText) {
   } catch {
     detail = bodyText;
   }
-  detail = String(detail).replace(/\s+/g, ' ').trim().slice(0, 180);
+  detail = redact(String(detail), apiKey).replace(/\s+/g, ' ').trim().slice(0, 180);
   if (status === 401 || status === 403) return '生图接口拒绝了密钥，请检查 IMAGE_API_KEY 和该服务的权限设置';
   if (status === 404) return '生图接口地址不存在，请检查 IMAGE_API_BASE 和路径是否与该服务文档一致';
   if (status === 429) return '生图接口请求过于频繁，请稍后再试';
@@ -21,9 +35,8 @@ function publicError(status, bodyText) {
   return `生图接口返回错误（${status}）`;
 }
 
-async function readApiResponse(res) {
-  const text = await res.text();
-  if (!res.ok) throw new Error(publicError(res.status, text));
+function parseApiResponse(res, text, apiKey) {
+  if (!res.ok) throw new Error(publicError(res.status, text, apiKey));
   try {
     return JSON.parse(text);
   } catch {
@@ -32,9 +45,14 @@ async function readApiResponse(res) {
 }
 
 async function downloadImage(url, timeoutMs) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new Error('无法下载生图接口返回的图片地址');
-  const buf = Buffer.from(await res.arrayBuffer());
+  let buf;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    buf = Buffer.from(await res.arrayBuffer());
+  } catch {
+    throw new Error('图片已经生成，但下载失败。重试会重新生成一张');
+  }
   if (buf.length > 15_000_000) throw new Error('生图接口返回的图片过大');
   return asImageResult(buf);
 }
@@ -85,6 +103,7 @@ export function createOpenAIImageProvider(image) {
 
   async function request(url, { headers, body }) {
     let res;
+    let text;
     try {
       res = await fetch(url, {
         method: 'POST',
@@ -92,13 +111,12 @@ export function createOpenAIImageProvider(image) {
         body,
         signal: AbortSignal.timeout(image.timeoutMs),
       });
+      text = await res.text();
     } catch (err) {
-      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-        throw new Error('生图接口超时，请稍后重试或增大 IMAGE_TIMEOUT_MS');
-      }
-      throw new Error('无法连接生图接口，请检查 IMAGE_API_BASE 和网络');
+      const fallback = '无法连接生图接口，请检查 IMAGE_API_BASE 和网络';
+      throw new Error(describeFailure(err, image.timeoutMs, fallback));
     }
-    return imageFromPayload(await readApiResponse(res), image.timeoutMs);
+    return imageFromPayload(parseApiResponse(res, text, image.apiKey), image.timeoutMs);
   }
 
   return {

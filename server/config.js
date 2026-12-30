@@ -31,6 +31,7 @@ export const config = {
     // edits：multipart 发到编辑接口；json：以 data URI 放进文生图 JSON；off：不传参考图。
     referenceMode: env('IMAGE_REFERENCE', 'edits'),
     timeoutMs: Number(env('IMAGE_TIMEOUT_MS', '120000')),
+    concurrency: Math.max(1, Math.floor(Number(env('IMAGE_CONCURRENCY', '2'))) || 1),
   },
 };
 

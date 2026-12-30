@@ -84,3 +84,25 @@ test('没填业务空间 ID 时视为未配置，不发请求', async () => {
 test('拒绝未知的参考图方式', () => {
   assert.throws(() => provider({ referenceMode: 'edit' }), /IMAGE_REFERENCE/);
 });
+
+test('接口报错里的密钥和图片数据不会外泄', async () => {
+  const echo = createServer((req, res) => {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'bad test-key image data:image/png;base64,AAAA+/== end' } }));
+  });
+  await new Promise((resolve) => echo.listen(0, '127.0.0.1', resolve));
+  const apiBase = `http://127.0.0.1:${echo.address().port}`;
+  await assert.rejects(provider({ apiBase }).generate({ prompt: 'x', reference }), {
+    message: '生图接口返回错误（400）：bad [密钥] image [图片数据] end',
+  });
+  echo.close();
+});
+
+test('超时给出中文原因', async () => {
+  const slow = createServer(() => {});
+  await new Promise((resolve) => slow.listen(0, '127.0.0.1', resolve));
+  const apiBase = `http://127.0.0.1:${slow.address().port}`;
+  await assert.rejects(provider({ apiBase, timeoutMs: 1000 }).generate({ prompt: 'x' }), /超过 1 秒没有返回结果/);
+  slow.closeAllConnections();
+  slow.close();
+});

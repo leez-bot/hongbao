@@ -22,6 +22,9 @@ export function createStore(dir) {
       db.covers.unshift(cover);
       return cover;
     },
+    remove(id) {
+      db.covers = db.covers.filter((c) => c.id !== id);
+    },
     references: () => db.references,
     findReference: (id) => db.references.find((r) => r.id === id),
     addReference(ref) {

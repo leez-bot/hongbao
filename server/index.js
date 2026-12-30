@@ -11,7 +11,7 @@ import { STYLES } from './styles.js';
 const store = createStore(config.dataDir);
 const image = createImageProvider(config.imageProvider);
 const market = createMarketProvider(config.marketProvider);
-const pipeline = createPipeline({ store, image, market });
+const pipeline = createPipeline({ store, image, market, concurrency: config.image.concurrency });
 
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -57,8 +57,12 @@ async function readJson(req) {
   }
 }
 
+// now 用来校正浏览器和服务端的时钟差，让“已用时间”准确。
+const progress = () => ({ now: Date.now(), covers: store.all() });
+
 function imageStatus() {
   return {
+    timeoutSeconds: Math.round(config.image.timeoutMs / 1000),
     name: image.name,
     isMock: image.isMock,
     ready: image.ready,
@@ -90,11 +94,13 @@ async function route(req, res) {
         market: { name: market.name, isMock: market.isMock },
       },
       references: store.references().map(publicReference),
-      covers: store.all(),
+      ...progress(),
     });
   }
+  if (method === 'GET' && path === '/api/covers') return send(res, 200, progress());
   if (method === 'POST' && path === '/api/covers') {
-    return send(res, 201, await pipeline.generate(await readJson(req)));
+    pipeline.generate(await readJson(req));
+    return send(res, 202, progress());
   }
   if (method === 'POST' && path === '/api/covers/import') {
     const data = await readBody(req, SPEC.maxImportBytes);
@@ -113,11 +119,14 @@ async function route(req, res) {
     if (method === 'DELETE') return send(res, 200, pipeline.removeReference(ref.id));
   }
 
+  const coverMatch = path.match(/^\/api\/covers\/([\w-]+)$/);
+  if (coverMatch && method === 'DELETE') return send(res, 200, pipeline.discard(coverMatch[1]));
+
   const match = path.match(/^\/api\/covers\/([\w-]+)\/(\w+)$/);
   if (match) {
     const [, id, action] = match;
     if (method === 'POST') {
-      if (action === 'regenerate') return send(res, 200, await pipeline.regenerate(id));
+      if (action === 'regenerate') return send(res, 202, pipeline.regenerate(id));
       if (action === 'confirm') return send(res, 200, pipeline.confirm(id));
       if (action === 'export') {
         const jpeg = await readBody(req, 1_000_000);
@@ -127,7 +136,12 @@ async function route(req, res) {
     }
     if (method === 'GET') {
       const cover = store.find(id);
-      if (cover && action === 'source') return send(res, 200, store.readFile(cover.source.file), cover.source.mime);
+      if (cover?.source && action === 'source') {
+        // 页面用 ?v= 区分版本，同一地址的内容不会变；缓存后刷新进度时图片不闪。
+        return send(res, 200, store.readFile(cover.source.file), cover.source.mime, {
+          'Cache-Control': 'private, max-age=86400, immutable',
+        });
+      }
       if (cover?.upload && action === 'download') {
         return send(res, 200, store.readFile(cover.upload.file), 'image/jpeg', {
           'Content-Disposition': `attachment; filename="cover-${cover.id}.jpg"`,
@@ -144,6 +158,8 @@ createServer((req, res) => {
     send(res, err.status || 500, { error: err.status ? err.message : '服务器错误' });
   });
 }).listen(config.port, config.host, () => {
+  // 放在监听成功之后：端口被占用而启动失败时，不会误改正在运行的任务。
+  pipeline.recover();
   const status = imageStatus();
   console.log(`红包封面 Demo 已启动：http://${config.host}:${config.port}`);
   if (status.notice) console.log(status.notice);

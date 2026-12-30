@@ -55,6 +55,8 @@ main { max-width: 1320px; margin: 0 auto; padding: 24px 28px; }
 .styles button.active { border-color: var(--red); box-shadow: 0 0 0 1px var(--red); }
 .styles i { width: 16px; height: 16px; border-radius: 4px; flex: none; }
 #generate { width: 100%; margin-top: 16px; }
+#generate:disabled { background: #b99a94; border-color: #b99a94; cursor: default; }
+#themes-hint, #generate-hint { margin: 6px 0 0; line-height: 1.6; }
 .steps { margin: 18px 0 0; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.9; }
 .ref-box { display: flex; flex-direction: column; gap: 8px; }
 .ref-box input[type="file"] { padding: 6px; background: #fff; }
@@ -70,7 +72,29 @@ main { max-width: 1320px; margin: 0 auto; padding: 24px 28px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px; }
 .empty { grid-column: 1 / -1; color: var(--muted); padding: 60px 20px; text-align: center; border: 1px dashed #dccbc2; border-radius: 14px; margin: 0; }
 .card { padding: 0; overflow: hidden; text-align: left; border-radius: 12px; display: flex; flex-direction: column; }
+.card { background: #fff; border: 1px solid var(--line); }
 .card:hover { border-color: var(--gold); }
+.card-main { padding: 0; border: 0; border-radius: 0; text-align: left; width: 100%; }
+.thumb { position: relative; }
+.waiting {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 14px; text-align: center; font-size: 14px; line-height: 1.5;
+}
+.waiting.blank { aspect-ratio: 957 / 1278; background: linear-gradient(#fdf3e4, #f7dfd6); }
+.waiting.stopped { background: #f6efea; }
+.waiting.cover { position: absolute; inset: 0; background: rgba(43, 29, 26, 0.66); color: #fff; }
+.waiting .muted { color: inherit; opacity: 0.75; }
+.spinner {
+  width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--gold); border-top-color: transparent;
+  animation: spin 1s linear infinite;
+}
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
+.card-error { padding: 0 12px 12px; font-size: 12px; line-height: 1.5; color: var(--red-dark); overflow-wrap: anywhere; }
+.card-error p { margin: 0 0 8px; }
+.card-error div { display: flex; gap: 8px; }
+.card-error button { padding: 5px 12px; font-size: 13px; color: var(--ink); }
+.card-error button.primary { color: #fff; }
 .raw, .packet { display: block; width: 100%; aspect-ratio: 957 / 1278; object-fit: cover; }
 .card-body { padding: 10px 12px; width: 100%; }
 .card-body strong { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
@@ -78,6 +102,8 @@ main { max-width: 1320px; margin: 0 auto; padding: 24px 28px; }
 .tag { font-size: 12px; padding: 2px 7px; border-radius: 99px; background: #f1ebe7; white-space: nowrap; vertical-align: middle; }
 .tag.confirmed { background: #e4eefc; color: #2556a0; }
 .tag.exported { background: #fff0cf; color: #8a5a00; }
+.tag.queued, .tag.running { background: #fff0cf; color: #8a5a00; }
+.tag.failed, .tag.interrupted { background: #fde8e6; color: #8f1d1a; }
 .tag.listed { background: #e1f3e6; color: #23693a; }
 .price { color: var(--red); font-weight: 700; }
 

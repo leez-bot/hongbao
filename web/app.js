@@ -2,6 +2,8 @@ import { cropRect, cropToPng, exportCover, loadImage, redPacketPreview } from '.
 
 const $ = (sel) => document.querySelector(sel);
 const STATUS = { draft: '待确认', confirmed: '待导出', exported: '待上架', listed: '已上架' };
+const TASK = { queued: '排队中', running: '生成中', failed: '生成失败', interrupted: '已中断' };
+const POLL_MS = 1000;
 const DEFAULT_PRICE = 8.9;
 const IMPORT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 const MAX_IMPORT_FILE = 30_000_000;
@@ -12,12 +14,24 @@ let referenceId = null;
 let activeId = null;
 let busy = false;
 let importing = null;
+let submitting = false;
+let offline = false;
+let clockOffset = 0;
+let edits = 0;
+let pollTimer = null;
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const src = (c) => `/api/covers/${c.id}/source?v=${c.version}`;
 const refSrc = (id) => `/api/references/${id}`;
 const defaultTitle = (c) => (c.imported ? c.theme : `${c.theme} · ${c.styleName}`).slice(0, 40);
+const isActive = (c) => c.task?.state === 'queued' || c.task?.state === 'running';
+const hasImage = (c) => c.version > 0;
+const canList = (c) => hasImage(c) && !isActive(c) && c.status !== 'listed';
+const tag = (c) => {
+  const key = c.task?.state || c.status;
+  return `<span class="tag ${key}">${TASK[key] || STATUS[key]}</span>`;
+};
 const yuan = (cents) => (cents / 100).toFixed(2).replace(/\.?0+$/, '');
 
 function toast(msg) {
@@ -39,11 +53,62 @@ async function api(path, body, method, headers) {
       opts.body = JSON.stringify(body);
     }
   }
-  const res = await fetch(path, opts);
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch {
+    throw new Error('连不上本地服务，请确认它还在运行');
+  }
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || '请求失败');
   return data;
 }
+
+function applyProgress({ now, covers }) {
+  clockOffset = Date.now() - now;
+  if (JSON.stringify(covers) === JSON.stringify(state.covers)) return;
+  const active = () => JSON.stringify(state.covers.find((c) => c.id === activeId));
+  const before = active();
+  state.covers = covers;
+  renderCards();
+  renderGenerate();
+  // 详情没变就不重画，避免清掉正在填写的商品名和价格。
+  if (active() !== before) renderDetail();
+}
+
+function setOffline(value) {
+  if (offline === value) return;
+  offline = value;
+  renderNotice();
+}
+
+// 只要还有任务没结束就继续查进度；刷新页面后也会从这里接上。
+function pollWhileActive() {
+  if (pollTimer || !state.covers.some(isActive)) return;
+  pollTimer = setTimeout(async () => {
+    const seen = edits;
+    try {
+      const data = await api('/api/covers');
+      // 查询期间用户做了别的操作时，这份结果可能已过时，等下一次。
+      if (seen === edits && !busy) applyProgress(data);
+      setOffline(false);
+    } catch {
+      setOffline(true);
+    }
+    pollTimer = null;
+    pollWhileActive();
+  }, POLL_MS);
+}
+
+const elapsed = (since) => {
+  const s = Math.max(0, Math.floor((Date.now() - clockOffset - Date.parse(since)) / 1000));
+  return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
+};
+
+setInterval(() => {
+  if (offline) return;
+  for (const el of document.querySelectorAll('[data-since]')) el.textContent = elapsed(el.dataset.since);
+}, 1000);
 
 function put(cover) {
   const i = state.covers.findIndex((c) => c.id === cover.id);
@@ -54,6 +119,7 @@ function put(cover) {
 async function run(task) {
   if (busy) return;
   busy = true;
+  edits += 1;
   document.body.classList.add('busy');
   try {
     await task();
@@ -61,6 +127,7 @@ async function run(task) {
     toast(err.message);
   } finally {
     busy = false;
+    edits += 1;
     document.body.classList.remove('busy');
     render();
   }
@@ -69,6 +136,10 @@ async function run(task) {
 const actions = {
   confirm: async (c) => put(await api(`/api/covers/${c.id}/confirm`, {})),
   regenerate: async (c) => put(await api(`/api/covers/${c.id}/regenerate`, {})),
+  discard: async (c) => {
+    await api(`/api/covers/${c.id}`, undefined, 'DELETE');
+    state.covers = state.covers.filter((x) => x.id !== c.id);
+  },
   export: async (c) => {
     const blob = await exportCover(src(c), state.spec);
     put(await api(`/api/covers/${c.id}/export?v=${c.version}`, blob));
@@ -83,6 +154,7 @@ function selectedReference() {
 function renderNotice() {
   const image = state.providers.image || {};
   const notes = [];
+  if (offline) notes.push('连不上本地服务，进度已停止更新。请确认终端里的服务还在运行，恢复后会自动接上。');
   if (image.notice) notes.push(image.notice);
   if (!image.ready) notes.push('没有密钥也可以用“导入成品图”，把现成图片做成封面。');
   if (state.providers.market?.isMock) notes.push('上架目前使用本地模拟，不会真正发布。');
@@ -91,7 +163,57 @@ function renderNotice() {
   }
   $('#notice').textContent = notes.join(' ');
   $('#notice').hidden = !notes.length;
-  $('#notice').classList.toggle('warn', Boolean(image.notice));
+  $('#notice').classList.toggle('warn', offline || Boolean(image.notice));
+}
+
+const themeLines = () => $('#themes').value.split('\n').map((t) => t.trim()).filter(Boolean);
+
+function renderGenerate() {
+  const left = state.covers.filter(isActive).length;
+  const count = themeLines().length;
+  const max = state.spec.maxBatch;
+  $('#generate').disabled = submitting || left > 0 || count > max;
+  $('#generate').textContent = submitting
+    ? '正在提交…'
+    : left
+      ? `正在生成，还剩 ${left} 张…`
+      : count > max
+        ? `一次最多 ${max} 张，现在有 ${count} 行`
+        : count
+          ? `生成 ${count} 张封面`
+          : '生成封面';
+  $('#generate-hint').textContent = left ? '出一张显示一张。可以刷新页面，不会重复提交；请不要关闭终端里的服务。' : '';
+}
+
+function renderWaiting(c, kind) {
+  const { task } = c;
+  const place = !hasImage(c) && c.batch ? `<span>第 ${c.batch.index} 张，共 ${c.batch.total} 张</span>` : '';
+  if (!isActive(c)) return `<div class="waiting ${kind} stopped"><strong>${TASK[task.state]}</strong>${place}</div>`;
+  if (task.state === 'queued') {
+    return `<div class="waiting ${kind}"><strong>排队中</strong>${place}<span class="muted">前面的完成后自动开始</span></div>`;
+  }
+  const limit = state.providers.image.timeoutSeconds;
+  return `<div class="waiting ${kind}"><i class="spinner"></i><strong>${hasImage(c) ? '正在换一张' : '生成中'}</strong>${place}
+    <span>已用 <span data-since="${task.startedAt}">${elapsed(task.startedAt)}</span></span>
+    <span class="muted">接口 ${limit} 秒没返回会停止等待</span></div>`;
+}
+
+function renderCard(c) {
+  const picture = !hasImage(c)
+    ? renderWaiting(c, 'blank')
+    : c.status === 'draft'
+      ? `<img class="raw" src="${src(c)}" alt="" />`
+      : redPacketPreview(src(c));
+  const body = `<div class="thumb">${picture}${hasImage(c) && isActive(c) ? renderWaiting(c, 'cover') : ''}</div>
+    <div class="card-body"><strong title="${esc(c.theme)}">${esc(c.theme)}</strong>
+    <div><span class="muted">${esc(c.styleName)}</span>${tag(c)}</div></div>`;
+  const error = c.task?.error
+    ? `<div class="card-error"><p>${esc(c.task.error)}</p><div>
+        <button type="button" class="primary" data-card-act="regenerate" data-cover="${c.id}">重试</button>
+        ${hasImage(c) ? '' : `<button type="button" data-card-act="discard" data-cover="${c.id}">移除</button>`}</div></div>`
+    : '';
+  return `<article class="card" data-state="${c.task?.state || 'done'}">
+    ${hasImage(c) ? `<button type="button" class="card-main" data-id="${c.id}">${body}</button>` : body}${error}</article>`;
 }
 
 function renderReference() {
@@ -123,17 +245,9 @@ function renderReference() {
 function renderCards() {
   const covers = state.covers;
   $('#covers').innerHTML = covers.length
-    ? covers
-        .map(
-          (c) => `<button type="button" class="card" data-id="${c.id}">
-            ${c.status === 'draft' ? `<img class="raw" src="${src(c)}" alt="" />` : redPacketPreview(src(c))}
-            <div class="card-body"><strong>${esc(c.theme)}</strong>
-            <div><span class="muted">${esc(c.styleName)}</span><span class="tag ${c.status}">${STATUS[c.status]}</span></div></div>
-          </button>`,
-        )
-        .join('')
+    ? covers.map(renderCard).join('')
     : '<p class="empty">还没有封面。在左侧输入主题后点击“生成封面”，或点右上角“导入成品图”。</p>';
-  $('#batch-list').hidden = !covers.some((c) => c.status !== 'listed');
+  $('#batch-list').hidden = !covers.some(canList);
 
   const listed = covers.filter((c) => c.status === 'listed');
   $('#shop-count').textContent = listed.length;
@@ -157,7 +271,9 @@ function renderDetail() {
   const { spec } = state;
 
   let controls = '';
-  if (c.status === 'draft') {
+  if (isActive(c)) {
+    controls = '<p>现在这张会保留到新图完成。关闭窗口不影响生成。</p>';
+  } else if (c.status === 'draft') {
     controls = `<p>先检查原图。确认后可以查看套上红包界面的效果。</p>
       <button type="button" class="primary" data-act="confirm">确认原图，查看预览</button>`;
   } else if (c.status === 'confirmed') {
@@ -182,17 +298,20 @@ function renderDetail() {
         <button type="button" data-act="shop">去模拟店铺看看</button></div>`;
     }
   }
-  if (c.status !== 'listed' && !c.imported) controls += `<button type="button" data-act="regenerate">换一张</button>`;
+  if (c.task?.error) {
+    controls = `<div class="crop-warning"><b>换一张没有成功，原来的图还在。</b><br />${esc(c.task.error)}</div>${controls}`;
+  }
+  if (c.status !== 'listed' && !c.imported && !isActive(c)) controls += `<button type="button" data-act="regenerate">换一张</button>`;
   const refNote = c.usedReference
     ? '<p class="muted">这张图生成时使用了参考图。</p>'
     : c.referenceId
       ? '<p class="muted">当时选择了参考图，但当前接口没有把它传给模型。</p>'
       : '';
 
-  dialog.innerHTML = `<div class="detail-head"><h2>${esc(c.theme)} <span class="tag ${c.status}">${STATUS[c.status]}</span></h2>
+  dialog.innerHTML = `<div class="detail-head"><h2>${esc(c.theme)} ${tag(c)}</h2>
       <button type="button" data-act="close" aria-label="关闭">×</button></div>
     <div class="detail-body">
-      <figure><img class="raw" src="${src(c)}" alt="封面原图" /><figcaption>原图</figcaption></figure>
+      <figure><div class="thumb"><img class="raw" src="${src(c)}" alt="封面原图" />${isActive(c) ? renderWaiting(c, 'cover') : ''}</div><figcaption>原图</figcaption></figure>
       ${c.status === 'draft' ? '' : `<figure>${redPacketPreview(src(c))}<figcaption>模拟预览（非官方）</figcaption></figure>`}
       <div class="controls">${controls}${refNote}
         ${c.imported ? '<p class="muted">这张是导入的成品图，左侧是裁剪后的画面。</p>' : `<details><summary>生图提示词</summary><p>${esc(c.prompt)}</p></details>`}
@@ -204,7 +323,9 @@ function render() {
   renderNotice();
   renderReference();
   renderCards();
+  renderGenerate();
   renderDetail();
+  pollWhileActive();
 }
 
 function showTab(tab) {
@@ -214,14 +335,32 @@ function showTab(tab) {
 
 $('#create-form').addEventListener('submit', (e) => {
   e.preventDefault();
-  const themes = $('#themes').value.split('\n').map((t) => t.trim()).filter(Boolean);
+  if ($('#generate').disabled) return;
+  const themes = themeLines();
   run(async () => {
     const image = state.providers.image || {};
     if (!image.ready) throw new Error(image.notice || '还没接上真实生图');
-    const covers = await api('/api/covers', { themes, styleId, referenceId });
-    covers.forEach(put);
-    toast(`已生成 ${covers.length} 张封面`);
+    submitting = true;
+    renderGenerate();
+    try {
+      applyProgress(await api('/api/covers', { themes, styleId, referenceId }));
+    } catch (err) {
+      // 可能已经提交成功只是没收到回应，或另一个页面正在生成：先取回真实进度。
+      await api('/api/covers').then(applyProgress, () => {});
+      throw err;
+    } finally {
+      submitting = false;
+    }
   });
+});
+
+$('#themes').addEventListener('input', renderGenerate);
+
+$('#covers').addEventListener('click', (e) => {
+  const button = e.target.closest('[data-card-act]');
+  if (!button) return;
+  const cover = state.covers.find((c) => c.id === button.dataset.cover);
+  run(() => actions[button.dataset.cardAct](cover));
 });
 
 $('#styles').addEventListener('click', (e) => {
@@ -262,7 +401,7 @@ $('#ref-list').addEventListener('click', (e) => {
 });
 
 $('#batch-list').addEventListener('click', () => {
-  const pending = state.covers.filter((c) => c.status !== 'listed');
+  const pending = state.covers.filter(canList);
   if (!confirm(`将跳过逐张检查，把 ${pending.length} 张封面以 ¥${DEFAULT_PRICE} 导出并模拟上架，确定吗？`)) return;
   run(async () => {
     for (const { id } of pending) {
@@ -416,6 +555,7 @@ dialog.addEventListener('submit', (e) => {
 });
 
 state = await api('/api/state');
+clockOffset = Date.now() - state.now;
 styleId = state.styles[0].id;
 $('#themes').placeholder = `最多 ${state.spec.maxBatch} 个主题`;
 $('#styles').innerHTML = state.styles

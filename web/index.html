@@ -22,10 +22,11 @@
       <section id="studio" class="studio">
         <form id="create-form" class="panel">
           <h2>批量生成封面</h2>
-          <label for="themes">主题（每行一个）</label>
-          <textarea id="themes" rows="5" required>橘子汽水云
+          <label for="themes">主题（每行单独生成一张封面）</label>
+          <textarea id="themes" rows="5" required aria-describedby="themes-hint">橘子汽水云
 春日花信
 新年好梦</textarea>
+          <p class="muted" id="themes-hint">几行就是几张封面，不会合成一张图。描述同一张图时，请写在同一行，最多 40 个字。选了参考图时，每张都会用到它。</p>
           <div class="field-label">风格</div>
           <div id="styles" class="styles"></div>
           <div class="field-label">参考图（可选）</div>
@@ -42,6 +43,7 @@
             <div id="ref-list" class="ref-list"></div>
           </div>
           <button type="submit" class="primary" id="generate">生成封面</button>
+          <p class="muted" id="generate-hint" role="status"></p>
           <ol class="steps">
             <li>生成原图</li>
             <li>确认原图并预览红包效果</li>
