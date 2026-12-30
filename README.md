@@ -25,7 +25,7 @@ npm start
 
 ## 接入千问（默认配置）
 
-`.env.example` 已按阿里云百炼的千问 `qwen-image-2.1-turbo`（北京地域）填好，只差业务空间 ID 和密钥：
+`.env.example` 已按阿里云百炼的千问 `qwen-image-3.5`（北京地域）填好，只差业务空间 ID 和密钥：
 
 1. 用阿里云主账号打开[百炼](https://www.aliyun.com/product/bailian)，同意协议即开通。提示未实名时，先完成实名认证。
 2. 在控制台选择**华北 2（北京）**地域，打开 API Key 页面，创建并立即保存密钥。新密钥只完整显示一次，各地域的密钥不通用。见[官方说明](https://help.aliyun.com/zh/model-studio/get-api-key)。
@@ -42,10 +42,18 @@ IMAGE_API_KEY=你的密钥
 
 ```bash
 IMAGE_PROVIDER=openai
-IMAGE_MODEL=qwen-image-2.1-turbo
+IMAGE_MODEL=qwen-image-3.5
 IMAGE_SIZE=960x1280
 IMAGE_REFERENCE=json
+IMAGE_TIMEOUT_MS=300000
 ```
+
+用 `qwen-image-3.5` 前要知道两点：
+
+- **参考图另收费**：输入图和输出图分别按张计费，见[模型价格](https://help.aliyun.com/zh/model-studio/qwen-image-3-5)。`qwen-image-2.1-turbo` 只按输出图计费。
+- **推理可能在境外节点进行**：3.5 在北京地域的部署范围是“中国弹性区”，推理可能在中国内地以外的可用地域进行，见[官方说明](https://help.aliyun.com/zh/model-studio/beijing-access-information)。`qwen-image-2.1-turbo` 仅在境内推理。
+
+常带参考图，或者素材有保密要求时，可以把 `IMAGE_MODEL` 改回 `qwen-image-2.1-turbo`，其余配置不变，重启后生效。
 
 密钥只放在本机 `.env` 或环境变量里，不要写进代码，也不要提交到仓库。价格和免费额度以[百炼价格页](https://help.aliyun.com/zh/model-studio/model-pricing)为准。
 
@@ -80,7 +88,7 @@ IMAGE_REFERENCE=json
 | `IMAGE_REFERENCE` | 参考图怎么传：`json` 放进文生图的 JSON 请求；`edits` 以文件上传到编辑接口；`off` 不传。不填时为 `edits`，`.env.example` 里是 `json` |
 | `IMAGE_EDIT_PATH` | 仅 `edits` 使用。编辑接口路径，默认 `/images/edits` |
 | `IMAGE_EDIT_IMAGE_FIELD` | 仅 `edits` 使用。图片字段名，默认 `image`。若文档要求 `image[]` 再改 |
-| `IMAGE_TIMEOUT_MS` | 等待生图的超时毫秒数，默认 `120000` |
+| `IMAGE_TIMEOUT_MS` | 等待生图的超时毫秒数，默认 `300000`，也就是 300 秒。这也是 Node 自带请求的上限，填更大的数不会等更久 |
 | `IMAGE_CONCURRENCY` | 同时提交几张，默认 `2`，其余排队。接口提示请求过于频繁时改为 `1` |
 | `PORT` / `HOST` | 本地服务端口和监听地址 |
 | `MARKET_PROVIDER` | 上架渠道，目前只支持 `mock` |

@@ -13,9 +13,10 @@ function redact(text, apiKey) {
 
 function describeFailure(err, timeoutMs, fallback) {
   if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-    return `生图接口超过 ${Math.round(timeoutMs / 1000)} 秒没有返回结果，已停止等待，但这次请求可能已经计费。经常这样时请增大 IMAGE_TIMEOUT_MS`;
+    return `生图接口超过 ${Math.round(timeoutMs / 1000)} 秒没有返回结果，已停止等待，但这次请求可能已经计费${timeoutMs < 300_000 ? '。经常这样时请增大 IMAGE_TIMEOUT_MS' : ''}`;
   }
-  if (err?.cause?.code === 'UND_ERR_HEADERS_TIMEOUT') return '生图接口超过 300 秒没有返回结果，已停止等待，但这次请求可能已经计费';
+  // Node 自带的 fetch 最多等 300 秒，IMAGE_TIMEOUT_MS 设得更大时会先走到这里。
+  if (/^UND_ERR_(HEADERS|BODY)_TIMEOUT$/.test(err?.cause?.code)) return '生图接口超过 300 秒没有返回结果，已停止等待，但这次请求可能已经计费';
   return fallback;
 }
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { after, before, beforeEach, test } from 'node:test';
 import { createOpenAIImageProvider } from '../server/providers/openai-image.js';
@@ -32,7 +33,7 @@ const provider = (overrides) =>
   createOpenAIImageProvider({
     apiKey: 'test-key',
     apiBase: `${origin}/compatible-mode/v1`,
-    model: 'qwen-image-2.1-turbo',
+    model: 'qwen-image-3.5',
     size: '960x1280',
     generatePath: '/images/generations',
     editPath: '/images/edits',
@@ -52,7 +53,7 @@ test('json 方式把参考图作为 data URI 发到文生图接口', async () =>
   assert.equal(headers['content-type'], 'application/json');
   assert.equal(headers.authorization, 'Bearer test-key');
   assert.deepEqual(JSON.parse(body), {
-    model: 'qwen-image-2.1-turbo',
+    model: 'qwen-image-3.5',
     prompt: '新年好梦',
     n: 1,
     size: '960x1280',
@@ -105,4 +106,20 @@ test('超时给出中文原因', async () => {
   await assert.rejects(provider({ apiBase, timeoutMs: 1000 }).generate({ prompt: 'x' }), /超过 1 秒没有返回结果/);
   slow.closeAllConnections();
   slow.close();
+});
+
+test('Node 自带的 300 秒上限先触发时，也给出中文超时原因', async (t) => {
+  for (const code of ['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']) {
+    t.mock.method(globalThis, 'fetch', async () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error(), { code }) });
+    });
+    await assert.rejects(provider({ timeoutMs: 300_000 }).generate({ prompt: 'x' }), /超过 300 秒没有返回结果/);
+  }
+});
+
+test('没配 IMAGE_TIMEOUT_MS 时默认等 300 秒', () => {
+  const script = "import('./server/config.js').then(({ config }) => console.log(config.image.timeoutMs))";
+  // 空值按没配处理，同时避免读到本机 .env 里的设置。
+  const out = execFileSync(process.execPath, ['-e', script], { env: { ...process.env, IMAGE_TIMEOUT_MS: '' } });
+  assert.equal(Number(out), 300_000);
 });
