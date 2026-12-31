@@ -11,13 +11,13 @@
 - 默认生图可走阿里云百炼千问 `qwen-image-3.5`（OpenAI 兼容）；默认视频走**本地粒子动效**（无需密钥）
 
 ![Next.js](https://img.shields.io/badge/Next.js-16-black)
-![Python](https://img.shields.io/badge/Python-3.11+-blue)
+![Node.js](https://img.shields.io/badge/Node.js-20.9+-339933)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 ## 它能做什么
 
 - **AI 文生图**：可配置 OpenAI 兼容接口（默认千问）或 AtlasCloud 等
-- **本地动效**：Pillow 粒子（花瓣/雪花/光斑/彩屑）+ FFmpeg 编码，不消耗视频额度
+- **本地动效**：Node.js 粒子（花瓣/雪花/光斑/彩屑）+ 随依赖安装的 FFmpeg 编码，不消耗视频额度
 - **AI 图生视频**：独立 `VIDEO_*` 配置（如 Kling via AtlasCloud）
 - **一键编码**：导出约 960×1280、H.264、约 2.5 秒、码率上限 2800 kbps
 - **Web 界面**：选羊年主题 → 写祝福语 → 生成 → 做动效 → 下载
@@ -29,15 +29,13 @@ git clone https://github.com/leez-bot/hongbao.git
 cd hongbao
 
 npm install
-python3 -m venv /path/to/hongbao-venv && /path/to/hongbao-venv/bin/pip install -r requirements.txt
-# 本地动效需要 pillow + 系统 ffmpeg；若 Python 不在默认路径，在 .env 设 PYTHON_BIN=
-
-cp .env.example .env
-# 编辑 .env：生图填 IMAGE_*；只用本地动效时 VIDEO_PROVIDER=local 即可
-
 npm run dev
 # 浏览器打开 http://127.0.0.1:3000
 ```
+
+只需要 Node.js 20.9 或更高版本，不需要 Python，也不用单独安装 FFmpeg（`npm install` 会通过 `ffmpeg-static` 带上）。
+
+要用真实 AI 生图时，复制 `.env.example` 为 `.env`，填写 `IMAGE_*`；只用本地动效时保持 `VIDEO_PROVIDER=local` 即可。只想先看界面流程，可把 `IMAGE_PROVIDER` 设为 `mock`。
 
 也可以把环境变量放在 `.env.local`（Next.js 会自动加载）。密钥不要提交到仓库。
 
@@ -80,7 +78,7 @@ IMAGE_MODEL=google/imagen4
 | `VIDEO_MODEL` | 默认 Kling `kwaivgi/kling-v3.0-pro/image-to-video` |
 | `VIDEO_GENERATE_PATH` | 默认 `/model/generateVideo` |
 | `VIDEO_EXPORT_DURATION_SEC` | 最终成片时长，默认 2.5 |
-| `PYTHON_BIN` | 本地动效用的 Python 解释器，可选 |
+| `FFMPEG_BIN` | 可选，指定 ffmpeg 可执行文件；默认用 `ffmpeg-static` 自带的 |
 
 `VIDEO_PROVIDER=local` 时不需要视频密钥，界面上的「本地动效」即可导出合格 MP4。  
 「AI 图生视频」需要 `atlascloud` 或 `custom` 且密钥就绪。
@@ -112,16 +110,16 @@ IMAGE_MODEL=google/imagen4
 
 ```bash
 # 本地动效（任意底图）
-python scripts/animate_local.py --input path/to/cover.png --output out.mp4 --effect petals
+node scripts/animate_local.mjs --input path/to/cover.png --output out.mp4 --effect petals
 
-# 批量 AI 底图 / AI 视频等脚本见 scripts/，已改为读取 IMAGE_* / VIDEO_* 环境变量
+# --effect 可选 petals / snow / sparkles / confetti
 ```
 
 ## 开发说明
 
 - 前端：Next.js（`src/app`）
 - 生图：`src/lib/providers/image.ts`
-- 生视频 / 本地动效：`src/lib/providers/video.ts` + `scripts/animate_local.py`
+- 生视频 / 本地动效：`src/lib/providers/video.ts` + `src/lib/animate-local.mjs`（Node.js）
 - 主题与提示词：`src/lib/prompts.ts`
 
 ```bash

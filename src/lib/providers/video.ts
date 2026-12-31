@@ -1,8 +1,10 @@
 import { mkdir, writeFile, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
-import { spawn } from "node:child_process"
 import { videoConfig, videoMissing } from "@/lib/env"
+import { animateLocalFile, runFfmpeg, type LocalEffect } from "@/lib/animate-local.mjs"
+
+export type { LocalEffect }
 
 export type VideoResult = {
   /** 可下载的相对路径，如 /api/files/xxx.mp4 */
@@ -28,42 +30,31 @@ async function downloadToFile(url: string, dest: string) {
 }
 
 function runFfmpegExport(rawPath: string, finalPath: string, durationSec: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const args = [
-      "-y",
-      "-i",
-      rawPath,
-      "-t",
-      String(durationSec),
-      "-vf",
-      "scale=960:1280:force_original_aspect_ratio=decrease,pad=960:1280:(ow-iw)/2:(oh-ih)/2",
-      "-c:v",
-      "libx264",
-      "-preset",
-      "slow",
-      "-crf",
-      "18",
-      "-maxrate",
-      "2800k",
-      "-bufsize",
-      "5600k",
-      "-pix_fmt",
-      "yuv420p",
-      "-an",
-      "-movflags",
-      "+faststart",
-      finalPath,
-    ]
-    const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] })
-    let err = ""
-    child.stderr.on("data", (d) => {
-      err += String(d)
-    })
-    child.on("close", (code) => {
-      if (code === 0) resolve()
-      else reject(new Error(`FFmpeg 编码失败：${err.slice(-400)}`))
-    })
-  })
+  return runFfmpeg([
+    "-y",
+    "-i",
+    rawPath,
+    "-t",
+    String(durationSec),
+    "-vf",
+    "scale=960:1280:force_original_aspect_ratio=decrease,pad=960:1280:(ow-iw)/2:(oh-ih)/2",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "slow",
+    "-crf",
+    "18",
+    "-maxrate",
+    "2800k",
+    "-bufsize",
+    "5600k",
+    "-pix_fmt",
+    "yuv420p",
+    "-an",
+    "-movflags",
+    "+faststart",
+    finalPath,
+  ])
 }
 
 async function generateAtlasOrCustom(
@@ -149,36 +140,6 @@ async function generateAtlasOrCustom(
   return { url: `/api/files/${finalName}`, filename: finalName }
 }
 
-export type LocalEffect = "petals" | "snow" | "sparkles" | "confetti"
-
-function runPythonAnimate(
-  inputPath: string,
-  outputPath: string,
-  effect: LocalEffect
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const script = join(process.cwd(), "scripts", "animate_local.py")
-    const py = process.env.PYTHON_BIN || "python3"
-    const child = spawn(
-      py,
-      [script, "--input", inputPath, "--output", outputPath, "--effect", effect],
-      { stdio: ["ignore", "pipe", "pipe"] }
-    )
-    let err = ""
-    let out = ""
-    child.stdout.on("data", (d) => {
-      out += String(d)
-    })
-    child.stderr.on("data", (d) => {
-      err += String(d)
-    })
-    child.on("close", (code) => {
-      if (code === 0) resolve()
-      else reject(new Error(`本地动效失败：${(err || out).slice(-500)}`))
-    })
-  })
-}
-
 async function materializeImage(imageDataUrlOrHttp: string, dest: string) {
   if (imageDataUrlOrHttp.startsWith("data:")) {
     const m = /^data:([^;]+);base64,([\s\S]+)$/.exec(imageDataUrlOrHttp)
@@ -212,7 +173,12 @@ export async function animateLocal(
   const finalName = `${id}_local_${effect}.mp4`
   const finalPath = join(OUTPUT_DIR, finalName)
   await materializeImage(imageDataUrlOrHttp, inputPath)
-  await runPythonAnimate(inputPath, finalPath, effect)
+  try {
+    await animateLocalFile({ inputPath, outputPath: finalPath, effect })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    throw new Error(message.startsWith("本地动效失败") ? message : `本地动效失败：${message}`)
+  }
   return { url: `/api/files/${finalName}`, filename: finalName }
 }
 

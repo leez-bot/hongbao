@@ -333,7 +333,7 @@ export default function HomePage() {
                 )}
               </Button>
               <p className="text-[11px] text-white/25 leading-relaxed">
-                本地动效用 Pillow + FFmpeg，不消耗视频额度。AI 图生视频使用独立的 VIDEO_* 配置。
+                本地动效在本机用 Node.js 生成，不消耗视频额度。AI 图生视频使用独立的 VIDEO_* 配置。
               </p>
             </section>
           )}
