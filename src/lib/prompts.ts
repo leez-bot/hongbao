@@ -24,6 +24,22 @@ export function buildPrompt(theme: ThemeOption, text: string): string {
   return theme.prompt + ", no text, no words, no letters, no characters"
 }
 
+/**
+ * 选了参考图、且参考图确实会发给模型时，在提示词末尾补充参考图的用法。
+ * 规则沿用旧版：描述要求保留时保持特征；没说明时只借鉴构图、配色和气质；
+ * 不画参考图里的商标和水印，但描述里要求写的文字照常写出。
+ */
+export function withReferencePrompt(prompt: string): string {
+  return [
+    prompt,
+    "",
+    "附带了一张参考图，按描述决定怎么参考：",
+    "- 描述要求以参考图里的人物、动物或物品为主体，或要求保留它们时，保持长相、发型等特征一致，让人能认出是同一个。",
+    "- 描述没有说明怎么参考时，只借鉴构图、配色和气质，重新绘制。",
+    "- 不要画出参考图里的商标和水印。描述里要求写的文字不受影响，照常写出。",
+  ].join("\n")
+}
+
 export const themeOptions: ThemeOption[] = [
   {
     id: "cute-sheep",

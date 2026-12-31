@@ -1,18 +1,50 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Download, Loader2, Sparkles, RotateCw, Film, Wand2 } from "lucide-react"
+import { Download, Loader2, Sparkles, RotateCw, Film, Wand2, ImagePlus, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { themeOptions, buildPrompt, type ThemeOption } from "@/lib/prompts"
 
+type ReferenceSupport = {
+  supported: boolean
+  mode: string
+  message: string
+}
+
 type StatusPayload = {
-  image: { provider: string; model: string; ready: boolean; missing: string[] }
+  image: {
+    provider: string
+    model: string
+    ready: boolean
+    missing: string[]
+    reference?: ReferenceSupport
+  }
   video: { provider: string; model: string; ready: boolean; missing: string[] }
 }
 
 type ProgressKind = "image" | "video-local" | "video-ai" | null
+
+type ReferencePick = { name: string; dataUrl: string; size: number }
+
+const MAX_REFERENCE_BYTES = 8 * 1024 * 1024
+const REFERENCE_MIMES = ["image/png", "image/jpeg", "image/webp", "image/gif"]
+
+function formatSize(bytes: number): string {
+  return bytes >= 1024 * 1024
+    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error("读取参考图失败"))
+    reader.readAsDataURL(file)
+  })
+}
 
 const IMAGE_HINTS = [
   "正在提交生图请求…",
@@ -48,7 +80,40 @@ export default function HomePage() {
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<StatusPayload | null>(null)
   const [effect, setEffect] = useState<ThemeOption["localEffect"]>(themeOptions[0].localEffect)
+  const [reference, setReference] = useState<ReferencePick | null>(null)
+  const [referenceError, setReferenceError] = useState<string | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [referenceResult, setReferenceResult] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const pickReference = useCallback(async (file: File | undefined | null) => {
+    if (!file) return
+    setReferenceError(null)
+    const extOk = /\.(png|jpe?g|webp|gif)$/i.test(file.name)
+    if (file.type ? !REFERENCE_MIMES.includes(file.type) : !extOk) {
+      setReferenceError("参考图只支持 PNG、JPEG、WebP 或 GIF")
+      return
+    }
+    if (file.size > MAX_REFERENCE_BYTES) {
+      setReferenceError(`参考图不能超过 8 MB（当前 ${formatSize(file.size)}）`)
+      return
+    }
+    try {
+      const dataUrl = await readAsDataUrl(file)
+      setReference({ name: file.name, dataUrl, size: file.size })
+      setReferenceResult(null)
+    } catch {
+      setReferenceError("读取参考图失败，请重新选择")
+    }
+  }, [])
+
+  const clearReference = useCallback(() => {
+    setReference(null)
+    setReferenceError(null)
+    setReferenceResult(null)
+    if (fileInputRef.current) fileInputRef.current.value = ""
+  }, [])
 
   useEffect(() => {
     fetch("/api/status")
@@ -95,16 +160,28 @@ export default function HomePage() {
     setError(null)
     setVideoUrl(null)
     const prompt = customPrompt || buildPrompt(theme, text)
+    setReferenceResult(null)
     try {
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt }),
+        body: JSON.stringify(
+          reference
+            ? { prompt, reference: reference.dataUrl, referenceName: reference.name }
+            : { prompt }
+        ),
       })
       const data = await res.json()
       if (!res.ok) {
         setError(data.error || "生成失败")
         return
+      }
+      if (reference) {
+        setReferenceResult(
+          data.usedReference
+            ? "这张图生成时使用了参考图。"
+            : data.referenceNote || "这张图生成时没有使用参考图。"
+        )
       }
       setImages((prev) => [data.url, ...prev])
       setSelected(data.url)
@@ -114,7 +191,7 @@ export default function HomePage() {
       setLoading(false)
       setProgressKind(null)
     }
-  }, [customPrompt, theme, text])
+  }, [customPrompt, theme, text, reference])
 
   const makeVideo = useCallback(
     async (mode: "local" | "ai") => {
@@ -252,6 +329,104 @@ export default function HomePage() {
               placeholder="留空使用主题默认提示词…"
               className="w-full h-20 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder:text-white/20 resize-none focus:outline-none focus:border-red-500/50"
             />
+          </section>
+
+          <section>
+            <label className="text-xs text-white/50 mb-2 block">参考图（可选）</label>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={(e) => {
+                void pickReference(e.target.files?.[0])
+                e.target.value = ""
+              }}
+            />
+            {reference ? (
+              <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-white/5 p-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={reference.dataUrl}
+                  alt="参考图预览"
+                  className="w-16 h-16 object-cover rounded-md bg-black/30 flex-shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-white/80 truncate" title={reference.name}>
+                    {reference.name}
+                  </p>
+                  <p className="text-[11px] text-white/30">{formatSize(reference.size)}</p>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="text-[11px] text-white/50 hover:text-white underline underline-offset-2"
+                  >
+                    换一张
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearReference}
+                  aria-label="移除参考图"
+                  title="移除参考图"
+                  className="p-1.5 rounded-md text-white/50 hover:text-white hover:bg-white/10"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragging(true)
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setDragging(false)
+                  void pickReference(e.dataTransfer.files?.[0])
+                }}
+                className={cn(
+                  "w-full rounded-lg border border-dashed px-3 py-4 text-xs flex flex-col items-center gap-1 transition-colors",
+                  dragging
+                    ? "border-red-500 bg-red-500/10 text-white"
+                    : "border-white/15 bg-white/[0.03] text-white/50 hover:border-white/30 hover:text-white/70"
+                )}
+              >
+                <ImagePlus className="w-5 h-5" />
+                <span>点击选择，或把图片拖到这里</span>
+                <span className="text-[11px] text-white/30">PNG、JPEG、WebP、GIF，不超过 8 MB</span>
+              </button>
+            )}
+            {referenceError && <p className="text-xs text-red-400 mt-1.5">{referenceError}</p>}
+            {status?.image.reference && (
+              <p
+                className={cn(
+                  "text-[11px] mt-1.5 leading-relaxed",
+                  status.image.reference.supported ? "text-white/35" : "text-amber-300/90"
+                )}
+              >
+                {status.image.reference.supported
+                  ? reference
+                    ? "想保留图里的人物、动物或物品，请在提示词里写明；不写明时只借鉴构图、配色和气质。"
+                    : "可以上传照片或示例图，生成时和提示词一起交给模型。"
+                  : `${reference ? "已选参考图，但" : ""}${status.image.reference.message}`}
+              </p>
+            )}
+            {referenceResult && (
+              <p
+                className={cn(
+                  "text-xs mt-1.5 rounded p-2",
+                  referenceResult.includes("使用了参考图")
+                    ? "text-emerald-300/90 bg-emerald-900/20"
+                    : "text-amber-300/90 bg-amber-900/20"
+                )}
+              >
+                {referenceResult}
+              </p>
+            )}
           </section>
 
           <Button

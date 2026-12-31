@@ -11,21 +11,51 @@ function num(name: string, fallback: number): number {
 }
 
 export type ImageProviderKind = "openai" | "atlascloud" | "mock"
+export type ReferenceMode = "json" | "edits" | "off"
 export type VideoProviderKind = "atlascloud" | "custom" | "local" | "off"
 
+/** 每次读取时取当前环境变量，便于测试切换配置 */
 export const imageConfig = {
-  provider: (env("IMAGE_PROVIDER", "openai") as ImageProviderKind),
-  apiKey: env("IMAGE_API_KEY"),
-  apiBase: env(
-    "IMAGE_API_BASE",
-    "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
-  ).replace(/\/+$/, ""),
-  model: env("IMAGE_MODEL", "qwen-image-3.5"),
-  size: env("IMAGE_SIZE", "960x1280"),
-  quality: env("IMAGE_QUALITY"),
-  responseFormat: env("IMAGE_RESPONSE_FORMAT"),
-  generatePath: env("IMAGE_GENERATE_PATH", "/images/generations"),
-  timeoutMs: num("IMAGE_TIMEOUT_MS", 300_000),
+  get provider() {
+    return (env("IMAGE_PROVIDER", "openai") as ImageProviderKind)
+  },
+  get apiKey() {
+    return env("IMAGE_API_KEY")
+  },
+  get apiBase() {
+    return env(
+      "IMAGE_API_BASE",
+      "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    ).replace(/\/+$/, "")
+  },
+  get model() {
+    return env("IMAGE_MODEL", "qwen-image-3.5")
+  },
+  get size() {
+    return env("IMAGE_SIZE", "960x1280")
+  },
+  get quality() {
+    return env("IMAGE_QUALITY")
+  },
+  get responseFormat() {
+    return env("IMAGE_RESPONSE_FORMAT")
+  },
+  get generatePath() {
+    return env("IMAGE_GENERATE_PATH", "/images/generations")
+  },
+  get timeoutMs() {
+    return num("IMAGE_TIMEOUT_MS", 300_000)
+  },
+  // 参考图怎么传：json 放进文生图 JSON 的 image 字段（千问，默认）；edits 以 multipart 上传到编辑接口（OpenAI）；off 不传。
+  get referenceMode(): string {
+    return env("IMAGE_REFERENCE", "json").trim().toLowerCase()
+  },
+  get editPath(): string {
+    return env("IMAGE_EDIT_PATH", "/images/edits")
+  },
+  get editImageField(): string {
+    return env("IMAGE_EDIT_IMAGE_FIELD", "image")
+  },
 }
 
 export const videoConfig = {
@@ -59,6 +89,59 @@ export function videoMissing(): string[] {
   return missing
 }
 
+export type ReferenceSupport = {
+  supported: boolean
+  mode: ReferenceMode | "invalid" | "unsupported"
+  /** 给界面看的说明 */
+  message: string
+}
+
+/** 当前生图配置能不能把参考图发给模型 */
+export function referenceSupport(): ReferenceSupport {
+  const provider = imageConfig.provider
+  if (provider === "mock") {
+    return {
+      supported: false,
+      mode: "unsupported",
+      message: "当前是模拟生图（IMAGE_PROVIDER=mock），参考图不会发给模型。",
+    }
+  }
+  if (provider !== "openai") {
+    return {
+      supported: false,
+      mode: "unsupported",
+      message: `当前生图方式 ${provider} 不支持参考图，参考图不会发给模型。`,
+    }
+  }
+  const mode = imageConfig.referenceMode
+  if (mode === "off") {
+    return {
+      supported: false,
+      mode: "off",
+      message: "当前配置 IMAGE_REFERENCE=off，参考图不会发给模型。",
+    }
+  }
+  if (mode === "json") {
+    return {
+      supported: true,
+      mode: "json",
+      message: "参考图会随提示词一起发给生图接口（JSON 的 image 字段）。",
+    }
+  }
+  if (mode === "edits") {
+    return {
+      supported: true,
+      mode: "edits",
+      message: "参考图会以文件形式上传到图片编辑接口。",
+    }
+  }
+  return {
+    supported: false,
+    mode: "invalid",
+    message: `未知的 IMAGE_REFERENCE "${mode}"，可选值为 json、edits、off。`,
+  }
+}
+
 export function publicStatus() {
   const imgMiss = imageMissing()
   const vidMiss = videoMissing()
@@ -68,6 +151,7 @@ export function publicStatus() {
       model: imageConfig.model,
       ready: imgMiss.length === 0,
       missing: imgMiss,
+      reference: referenceSupport(),
     },
     video: {
       provider: videoConfig.provider,

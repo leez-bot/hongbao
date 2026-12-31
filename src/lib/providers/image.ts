@@ -1,8 +1,23 @@
-import { imageConfig, imageMissing } from "@/lib/env"
+import { imageConfig, imageMissing, referenceSupport } from "@/lib/env"
+import { withReferencePrompt } from "@/lib/prompts"
 
 export type ImageResult = {
   /** data URL 或 https URL，前端可直接展示 */
   url: string
+}
+
+/** 已校验过的参考图 */
+export type ReferenceImage = {
+  name: string
+  mime: "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+  data: Buffer
+}
+
+export type GenerateImageOutcome = ImageResult & {
+  /** 参考图是否真的随请求发给了生图接口 */
+  usedReference: boolean
+  /** 选了参考图但没有发给模型时的说明 */
+  referenceNote: string | null
 }
 
 function redact(text: string, apiKey: string): string {
@@ -26,24 +41,22 @@ function publicError(status: number, bodyText: string, apiKey: string): string {
   return `生图接口返回错误（${status}）`
 }
 
-async function generateOpenAI(prompt: string): Promise<ImageResult> {
-  const { apiBase, apiKey, model, size, quality, responseFormat, generatePath, timeoutMs } =
-    imageConfig
-  const payload: Record<string, unknown> = { model, prompt, n: 1 }
-  if (size) payload.size = size
-  if (quality) payload.quality = quality
-  if (responseFormat) payload.response_format = responseFormat
+function joinUrl(base: string, path: string): string {
+  return `${base}${path.startsWith("/") ? path : `/${path}`}`
+}
 
+async function postOpenAI(
+  url: string,
+  init: { headers: Record<string, string>; body: string | FormData }
+): Promise<ImageResult> {
+  const { apiKey, timeoutMs } = imageConfig
   let res: Response
   let text: string
   try {
-    res = await fetch(`${apiBase}${generatePath.startsWith("/") ? generatePath : `/${generatePath}`}`, {
+    res = await fetch(url, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
+      headers: { Authorization: `Bearer ${apiKey}`, ...init.headers },
+      body: init.body,
       signal: AbortSignal.timeout(timeoutMs),
     })
     text = await res.text()
@@ -70,6 +83,43 @@ async function generateOpenAI(prompt: string): Promise<ImageResult> {
   throw new Error("生图接口返回中既没有 b64_json 也没有 url")
 }
 
+function optionalFields(): Record<string, string> {
+  const { size, quality, responseFormat } = imageConfig
+  const fields: Record<string, string> = {}
+  if (size) fields.size = size
+  if (quality) fields.quality = quality
+  if (responseFormat) fields.response_format = responseFormat
+  return fields
+}
+
+async function generateOpenAI(prompt: string, reference: ReferenceImage | null): Promise<ImageResult> {
+  const { apiBase, model, generatePath, editPath, editImageField, referenceMode } = imageConfig
+
+  // edits：参考图以 multipart 文件上传到图片编辑接口（OpenAI 用这个）
+  if (reference && referenceMode === "edits") {
+    const form = new FormData()
+    form.set("model", model)
+    form.set("prompt", prompt)
+    form.set("n", "1")
+    for (const [k, v] of Object.entries(optionalFields())) form.set(k, v)
+    form.set(
+      editImageField,
+      new Blob([new Uint8Array(reference.data)], { type: reference.mime }),
+      reference.name
+    )
+    return postOpenAI(joinUrl(apiBase, editPath), { headers: {}, body: form })
+  }
+
+  const payload: Record<string, unknown> = { model, prompt, n: 1, ...optionalFields() }
+  // json：参考图以 data URI 放进文生图 JSON 的 image 字段（千问用这个）
+  if (reference && referenceMode === "json") {
+    payload.image = `data:${reference.mime};base64,${reference.data.toString("base64")}`
+  }
+  return postOpenAI(joinUrl(apiBase, generatePath), {
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+}
 function extractAtlasUrl(data: Record<string, unknown>): string | null {
   const outputs = data.outputs as string[] | undefined
   if (outputs?.[0]) return outputs[0]
@@ -166,18 +216,33 @@ async function generateMock(prompt: string): Promise<ImageResult> {
   return { url: `data:image/svg+xml;base64,${b64}` }
 }
 
-export async function generateImage(prompt: string): Promise<ImageResult> {
+export async function generateImage(
+  prompt: string,
+  reference: ReferenceImage | null = null
+): Promise<GenerateImageOutcome> {
   const missing = imageMissing()
   if (missing.length && imageConfig.provider !== "mock") {
     throw new Error(`还没接上真实生图。请配置 ${missing.join("、")} 后重启服务。`)
   }
+  const support = referenceSupport()
+  if (support.mode === "invalid" && imageConfig.provider === "openai") {
+    throw new Error(support.message)
+  }
+  // 只有接口支持时才把参考图发出去，并在提示词里补充参考图的用法；否则照常生成，但明确告知没有使用参考图。
+  const useReference = Boolean(reference) && support.supported
+  const finalPrompt = useReference ? withReferencePrompt(prompt) : prompt
+  const ref = useReference ? reference : null
+  const meta = {
+    usedReference: useReference,
+    referenceNote: reference && !useReference ? support.message : null,
+  }
   switch (imageConfig.provider) {
     case "openai":
-      return generateOpenAI(prompt)
+      return { ...(await generateOpenAI(finalPrompt, ref)), ...meta }
     case "atlascloud":
-      return generateAtlasCloud(prompt)
+      return { ...(await generateAtlasCloud(finalPrompt)), ...meta }
     case "mock":
-      return generateMock(prompt)
+      return { ...(await generateMock(finalPrompt)), ...meta }
     default:
       throw new Error(`未知的 IMAGE_PROVIDER：${imageConfig.provider}，可选 openai / atlascloud / mock`)
   }

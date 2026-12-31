@@ -50,6 +50,9 @@ npm run dev
 | `IMAGE_SIZE` | 如 `960x1280`（OpenAI 兼容时） |
 | `IMAGE_GENERATE_PATH` | 默认 `/images/generations` |
 | `IMAGE_TIMEOUT_MS` | 默认 300000 |
+| `IMAGE_REFERENCE` | 参考图怎么传：`json`（默认，千问）/ `edits`（OpenAI）/ `off`（不传） |
+| `IMAGE_EDIT_PATH` | 仅 `edits` 使用，默认 `/images/edits` |
+| `IMAGE_EDIT_IMAGE_FIELD` | 仅 `edits` 使用，默认 `image` |
 
 ### 千问（默认示例）
 
@@ -67,6 +70,22 @@ IMAGE_API_BASE=https://api.atlascloud.ai/api/v1
 IMAGE_API_KEY=你的密钥
 IMAGE_MODEL=google/imagen4
 ```
+
+## 参考图
+
+页面左侧「参考图（可选）」可以点击选择图片，也可以把图片拖进去。支持 PNG、JPEG、WebP、GIF，不超过 8 MB。选好后会显示预览，可以「换一张」或点 × 移除。
+
+生成静态封面时，如果选了参考图，它会和提示词一起发给生图接口：
+
+- `IMAGE_REFERENCE=json`（默认，适合千问）：参考图以 data URI 放进文生图请求 JSON 的 `image` 字段。
+- `IMAGE_REFERENCE=edits`（适合 OpenAI）：参考图以 multipart 文件上传到 `IMAGE_EDIT_PATH`。没有选参考图时仍走普通文生图接口。
+- `IMAGE_REFERENCE=off`：不把参考图传给模型。
+
+服务端按文件头判断真实格式，不支持的格式或超过 8 MB 会直接报错。
+
+提示词里会补充参考图的用法：描述要求保留参考图里的人物、动物或物品时，保持长相、发型等特征；描述没说明怎么参考时，只借鉴构图、配色和气质；不画参考图里的商标和水印，描述里要求写的文字照常写出。想保留参考图里的主体，请在「自定义提示词」里写明，例如「以参考图里的小羊为主角，保持长相」。
+
+如果当前生图方式用不了参考图（`IMAGE_PROVIDER=mock`、`atlascloud`，或 `IMAGE_REFERENCE=off`），参考图区域会用黄色文字说明「参考图不会发给模型」，生成后也会提示这张图没有使用参考图，不会假装参考图已经生效。
 
 ## 生视频配置（VIDEO_*）
 
